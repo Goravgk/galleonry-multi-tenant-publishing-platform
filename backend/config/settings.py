@@ -1,4 +1,4 @@
-import os
+import os,sys
 from pathlib import Path
 from datetime import timedelta
 import dj_database_url
@@ -7,7 +7,7 @@ from corsheaders.defaults import default_headers
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(BASE_DIR / ".env")
+load_dotenv(BASE_DIR / ".env", override=True)
 
 
 SECRET_KEY = os.getenv(
@@ -168,3 +168,12 @@ CORS_ALLOW_HEADERS = list(default_headers) + [
 ]
 
 AUTH_USER_MODEL = "accounts.User"
+
+
+if "test" in sys.argv:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": ":memory:",
+        }
+    }
