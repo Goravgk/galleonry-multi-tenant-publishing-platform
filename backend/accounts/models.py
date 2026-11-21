@@ -1,10 +1,12 @@
 import uuid
+from django.conf import settings
+from django.db import models
+
 
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.contrib.auth.models import PermissionsMixin
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
-from django.db import models
 from django.db.models import Q, UniqueConstraint
 from django.db.models.functions import Lower
 
@@ -142,3 +144,54 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self):
         return self.email
+
+
+
+class Membership(models.Model):
+    class Role(models.TextChoices):
+        OWNER = "owner", "Owner"
+        EDITOR = "editor", "Editor"
+        AUTHOR = "author", "Author"
+
+    id = models.UUIDField(
+        primary_key=True,
+        default=uuid.uuid4,
+        editable=False,
+    )
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="memberships",
+    )
+
+    publication = models.ForeignKey(
+        "tenants.Publication",
+        on_delete=models.CASCADE,
+        related_name="memberships",
+    )
+
+    role = models.CharField(
+        max_length=20,
+        choices=Role.choices,
+        default=Role.AUTHOR,
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "accounts_membership"
+        ordering = ["created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "publication"],
+                name="unique_user_publication_membership",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["publication", "role"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"User({self.user_id}) -> Publication({self.publication_id}) [{self.role}]"

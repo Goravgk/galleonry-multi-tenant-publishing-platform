@@ -141,6 +141,7 @@ REST_FRAMEWORK = {
         "register": "5/hour",
         "login": "10/minute",
         "token_refresh": "30/minute",
+        "publication_create": "10/hour",
         "logout": "10/minute",
     },
 }
