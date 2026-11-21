@@ -1,4 +1,3 @@
-
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.validators import validate_email
@@ -109,3 +108,9 @@ class EmailTokenObtainPairSerializer(TokenObtainPairSerializer):
             )
 
         return super().validate(attrs)
+
+class LogoutSerializer(serializers.Serializer):
+    refresh = serializers.CharField(
+        write_only=True,
+        trim_whitespace=True,
+    )

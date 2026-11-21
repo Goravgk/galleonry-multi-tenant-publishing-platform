@@ -1,7 +1,5 @@
-
 from django.contrib.auth import get_user_model
-
-from rest_framework import generics, serializers, status
+from rest_framework import generics, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
@@ -18,6 +16,7 @@ from .serializers import (
     EmailTokenObtainPairSerializer,
     RegisterSerializer,
     UserSerializer,
+    LogoutSerializer,
 )
 
 
@@ -60,11 +59,6 @@ class RefreshTokenView(AuthThrottleMixin, TokenRefreshView):
     throttle_scope = "token_refresh"
 
 
-class LogoutSerializer(serializers.Serializer):
-    refresh = serializers.CharField(
-        write_only=True,
-        trim_whitespace=True,
-    )
 
 
 class LogoutView(AuthThrottleMixin, APIView):
