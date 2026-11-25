@@ -4,9 +4,19 @@ from django.utils.text import slugify
 
 from rest_framework import serializers
 
-from content.models import Category, Tag
+from content.models import Category, Tag, Post
 from tenants.context import get_current_tenant_id
 
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+
+from rest_framework.exceptions import PermissionDenied
+
+from accounts.permissions import ROLE_PERMISSIONS, get_user_role
+from content.sanitizers import sanitize_post_html
+
+
+User = get_user_model()
 
 SLUG_MAX_LENGTH = 120
 
@@ -265,3 +275,359 @@ class TagSerializer(
             "id",
             "created_at",
         ]
+
+
+class PostAuthorSummarySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ["id", "email", "full_name"]
+        read_only_fields = fields
+
+
+class PostCategorySummarySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Category
+        fields = ["id", "name", "slug"]
+        read_only_fields = fields
+
+
+class PostTagSummarySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Tag
+        fields = ["id", "name", "slug"]
+        read_only_fields = fields
+
+
+class PostSerializer(serializers.ModelSerializer):
+    author = PostAuthorSummarySerializer(read_only=True)
+    author_email = serializers.EmailField(
+        source="author.email",
+        read_only=True,
+    )
+
+    category = PostCategorySummarySerializer(read_only=True)
+    category_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        write_only=True,
+    )
+
+    tags = PostTagSummarySerializer(
+        many=True,
+        read_only=True,
+    )
+    tag_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        write_only=True,
+    )
+
+    slug = serializers.SlugField(
+        required=False,
+        allow_blank=True,
+        max_length=240,
+    )
+
+    content_json = serializers.JSONField(
+        required=False,
+        default=dict,
+    )
+
+    content_html = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+
+    class Meta:
+        model = Post
+
+        fields = [
+            "id",
+            "author",
+            "author_email",
+            "category",
+            "category_id",
+            "tags",
+            "tag_ids",
+            "title",
+            "slug",
+            "excerpt",
+            "cover_image_url",
+            "content_json",
+            "content_html",
+            "status",
+            "published_at",
+            "seo_title",
+            "seo_description",
+            "created_at",
+            "updated_at",
+        ]
+
+        read_only_fields = [
+            "id",
+            "author",
+            "author_email",
+            "category",
+            "tags",
+            "created_at",
+            "updated_at",
+        ]
+
+    # --------------------------------------------------
+    # Tenant context
+    # --------------------------------------------------
+
+    def _get_tenant_id(self):
+        request = self.context["request"]
+
+        tenant_id = getattr(request, "tenant_id", None)
+
+        if tenant_id is None:
+            publication = getattr(request, "publication", None)
+
+            if publication is not None:
+                tenant_id = publication.id
+
+        if tenant_id is None:
+            raise serializers.ValidationError(
+                "Tenant context is missing."
+            )
+
+        return tenant_id
+
+    # --------------------------------------------------
+    # Content validation
+    # --------------------------------------------------
+
+    def validate_content_json(self, value):
+        if value is None:
+            return {}
+
+        if not isinstance(value, dict):
+            raise serializers.ValidationError(
+                "content_json must be a JSON object."
+            )
+
+        return value
+
+    def validate_content_html(self, value):
+        return sanitize_post_html(value or "")
+
+    # --------------------------------------------------
+    # Category validation
+    # --------------------------------------------------
+
+    def validate_category_id(self, value):
+        if value is None:
+            return None
+
+        tenant_id = self._get_tenant_id()
+
+        category = Category.objects.filter(
+            id=value,
+            tenant_id=tenant_id,
+        ).first()
+
+        if category is None:
+            raise serializers.ValidationError(
+                "Category does not exist in this publication."
+            )
+
+        return category
+
+    # --------------------------------------------------
+    # Tag validation
+    # --------------------------------------------------
+
+    def validate_tag_ids(self, value):
+        if not value:
+            return []
+
+        tenant_id = self._get_tenant_id()
+
+        unique_ids = list(dict.fromkeys(value))
+
+        tags = list(
+            Tag.objects.filter(
+                id__in=unique_ids,
+                tenant_id=tenant_id,
+            )
+        )
+
+        if len(tags) != len(unique_ids):
+            raise serializers.ValidationError(
+                "One or more tags do not belong to this publication."
+            )
+
+        tag_map = {
+            tag.id: tag
+            for tag in tags
+        }
+
+        return [
+            tag_map[tag_id]
+            for tag_id in unique_ids
+        ]
+
+    # --------------------------------------------------
+    # Slug validation
+    # --------------------------------------------------
+
+    def validate_slug(self, value):
+        if not value:
+            return ""
+
+        tenant_id = self._get_tenant_id()
+
+        queryset = Post.objects.filter(
+            tenant_id=tenant_id,
+            slug=value,
+        )
+
+        if self.instance is not None:
+            queryset = queryset.exclude(
+                pk=self.instance.pk
+            )
+
+        if queryset.exists():
+            raise serializers.ValidationError(
+                "A post with this slug already exists "
+                "in this publication."
+            )
+
+        return value
+
+    # --------------------------------------------------
+    # Role-based publishing permissions
+    # --------------------------------------------------
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+
+        request = self.context["request"]
+
+        tenant_id = self._get_tenant_id()
+
+        role = get_user_role(
+            request.user,
+            tenant_id,
+        )
+
+        allowed_perms = ROLE_PERMISSIONS.get(
+            role,
+            set(),
+        )
+
+        can_publish = "post.publish" in allowed_perms
+
+        target_status = attrs.get(
+            "status",
+            self.instance.status
+            if self.instance
+            else Post.Status.DRAFT,
+        )
+
+        published_at_in_payload = "published_at" in attrs
+
+        # Authors can only create or update drafts.
+        if not can_publish:
+
+            if target_status != Post.Status.DRAFT:
+                raise PermissionDenied(
+                    "Authors can only save drafts. "
+                    "Ask an Editor or Owner to publish."
+                )
+
+            if (
+                published_at_in_payload
+                and attrs["published_at"] is not None
+            ):
+                raise PermissionDenied(
+                    "Authors cannot schedule or set "
+                    "a publish timestamp."
+                )
+
+        # Preserve existing slug when omitted or blank
+        # during PATCH/PUT.
+        if self.instance is not None and not attrs.get("slug"):
+            attrs.pop("slug", None)
+
+        # Automatically set publication timestamp.
+        if target_status == Post.Status.PUBLISHED:
+
+            effective_published_at = attrs.get(
+                "published_at",
+                self.instance.published_at
+                if self.instance
+                else None,
+            )
+
+            if effective_published_at is None:
+                attrs["published_at"] = timezone.now()
+
+        # Clear publication timestamp when reverting to draft.
+        elif target_status == Post.Status.DRAFT:
+            attrs["published_at"] = None
+
+        return attrs
+
+    # --------------------------------------------------
+    # Create
+    # --------------------------------------------------
+
+    def create(self, validated_data):
+        category = validated_data.pop(
+            "category_id",
+            None,
+        )
+
+        tags = validated_data.pop(
+            "tag_ids",
+            None,
+        )
+
+        if category is not None:
+            validated_data["category"] = category
+
+        post = Post.objects.create(
+            **validated_data
+        )
+
+        if tags is not None:
+            post.set_tags(tags)
+
+        return post
+
+    # --------------------------------------------------
+    # Update
+    # --------------------------------------------------
+
+    def update(self, instance, validated_data):
+
+        has_category = "category_id" in validated_data
+
+        category = validated_data.pop(
+            "category_id",
+            None,
+        )
+
+        has_tags = "tag_ids" in validated_data
+
+        tags = validated_data.pop(
+            "tag_ids",
+            None,
+        )
+
+        if has_category:
+            instance.category = category
+
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+
+        instance.save()
+
+        if has_tags:
+            instance.set_tags(tags or [])
+
+        return instance
