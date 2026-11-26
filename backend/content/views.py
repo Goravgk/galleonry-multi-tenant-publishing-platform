@@ -30,9 +30,6 @@ from tenants.cache import bump_publication_cache_version
 from tenants.context import get_current_tenant_id
 
 
-# ==========================================================
-# BASE TENANT TAXONOMY VIEWSET
-# ==========================================================
 
 class BaseTenantTaxonomyViewSet(viewsets.ModelViewSet):
     """
@@ -121,9 +118,6 @@ class BaseTenantTaxonomyViewSet(viewsets.ModelViewSet):
             )
 
 
-# ==========================================================
-# CATEGORY VIEWSET
-# ==========================================================
 
 class CategoryViewSet(BaseTenantTaxonomyViewSet):
     """
@@ -140,10 +134,6 @@ class CategoryViewSet(BaseTenantTaxonomyViewSet):
     serializer_class = CategorySerializer
 
 
-# ==========================================================
-# TAG VIEWSET
-# ==========================================================
-
 class TagViewSet(BaseTenantTaxonomyViewSet):
     """
     Tag CRUD API.
@@ -159,9 +149,6 @@ class TagViewSet(BaseTenantTaxonomyViewSet):
     serializer_class = TagSerializer
 
 
-# ==========================================================
-# POST VIEWSET
-# ==========================================================
 
 class PostViewSet(viewsets.ModelViewSet):
     """
@@ -195,9 +182,6 @@ class PostViewSet(viewsets.ModelViewSet):
         "DELETE": "post.delete_own",
     }
 
-    # ------------------------------------------------------
-    # Tenant context
-    # ------------------------------------------------------
 
     def _require_tenant_id(self):
         tenant_id = get_current_tenant_id()
@@ -226,19 +210,12 @@ class PostViewSet(viewsets.ModelViewSet):
 
         return tenant_id
 
-    # ------------------------------------------------------
-    # Cache invalidation
-    # ------------------------------------------------------
 
     def _invalidate_publication_cache(self, tenant_id):
         transaction.on_commit(
             lambda tenant_id=tenant_id:
                 bump_publication_cache_version(tenant_id)
         )
-
-    # ------------------------------------------------------
-    # Queryset
-    # ------------------------------------------------------
 
     def get_queryset(self):
         tenant_id = self._require_tenant_id()
@@ -260,7 +237,6 @@ class PostViewSet(viewsets.ModelViewSet):
 
             params = self.request.query_params
 
-            # Status filter
             status_param = params.get("status")
 
             if status_param in {
@@ -272,7 +248,6 @@ class PostViewSet(viewsets.ModelViewSet):
                     status=status_param
                 )
 
-            # Category filter
             category_slug = params.get("category")
 
             if category_slug:
@@ -280,7 +255,6 @@ class PostViewSet(viewsets.ModelViewSet):
                     category__slug=category_slug
                 )
 
-            # Author filter
             author_param = params.get("author")
 
             if author_param == "me":
@@ -288,7 +262,6 @@ class PostViewSet(viewsets.ModelViewSet):
                     author=self.request.user
                 )
 
-            # Search
             search_query = (
                 params.get("search") or ""
             ).strip()
@@ -304,9 +277,7 @@ class PostViewSet(viewsets.ModelViewSet):
             "-created_at"
         )
 
-    # ------------------------------------------------------
-    # Create
-    # ------------------------------------------------------
+
 
     def perform_create(self, serializer):
         tenant_id = self._require_tenant_id()
@@ -323,9 +294,7 @@ class PostViewSet(viewsets.ModelViewSet):
                     tenant_id
                 )
 
-    # ------------------------------------------------------
-    # Update
-    # ------------------------------------------------------
+
 
     def perform_update(self, serializer):
         tenant_id = self._require_tenant_id()
@@ -347,9 +316,6 @@ class PostViewSet(viewsets.ModelViewSet):
                     tenant_id
                 )
 
-    # ------------------------------------------------------
-    # Delete
-    # ------------------------------------------------------
 
     def perform_destroy(self, instance):
         tenant_id = self._require_tenant_id()

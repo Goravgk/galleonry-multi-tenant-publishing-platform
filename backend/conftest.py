@@ -14,11 +14,20 @@ from tenants.models import Publication
 User = get_user_model()
 
 
+@pytest.fixture(autouse=True)
+def fast_password_hasher(settings):
+    """Use fast MD5 hashing during tests to avoid slow PBKDF2/Argon2 overhead."""
+    settings.PASSWORD_HASHERS = [
+        "django.contrib.auth.hashers.MD5PasswordHasher",
+    ]
+
+
 @pytest.fixture(scope="session")
-def django_db_setup(django_db_blocker):
+def django_db_setup(request, django_db_blocker):
     """
     Creates and migrates test_postgres using the privileged 'migrations'
     role, then grants table/sequence permissions on test_postgres to app_user.
+    Skips running migrations if the database already exists unless --create-db is passed.
     """
     orig_default_name = settings.DATABASES["default"]["NAME"]
     test_db_name = (
@@ -26,6 +35,7 @@ def django_db_setup(django_db_blocker):
         if orig_default_name.startswith("test_")
         else f"test_{orig_default_name}"
     )
+    create_db = request.config.getoption("--create-db")
 
     with django_db_blocker.unblock():
         settings.DATABASES["default"]["NAME"] = test_db_name
@@ -43,20 +53,21 @@ def django_db_setup(django_db_blocker):
         connections["migrations"].close()
         connections["migrations"].settings_dict["NAME"] = test_db_name
 
-        call_command("migrate", database="migrations", verbosity=0)
+        if create_db or not connections["migrations"].introspection.table_names():
+            call_command("migrate", database="migrations", verbosity=0)
 
-        with connections["migrations"].cursor() as cursor:
-            cursor.execute("GRANT USAGE ON SCHEMA public TO app_user;")
-            cursor.execute(
-                "GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public TO app_user;"
-            )
-            cursor.execute(
-                "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_user;"
-            )
-            cursor.execute(
-                "ALTER DEFAULT PRIVILEGES IN SCHEMA public "
-                "GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON TABLES TO app_user;"
-            )
+            with connections["migrations"].cursor() as cursor:
+                cursor.execute("GRANT USAGE ON SCHEMA public TO app_user;")
+                cursor.execute(
+                    "GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public TO app_user;"
+                )
+                cursor.execute(
+                    "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_user;"
+                )
+                cursor.execute(
+                    "ALTER DEFAULT PRIVILEGES IN SCHEMA public "
+                    "GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON TABLES TO app_user;"
+                )
 
         connections["default"].close()
         connections["default"].settings_dict["NAME"] = test_db_name
@@ -144,7 +155,6 @@ def tenant_setup(db):
         user=owner_b, publication=pub_b, role=Membership.Role.OWNER
     )
 
-    # Seed Tenant A
     token_a = set_current_tenant_id(pub_a.id)
     try:
         with transaction.atomic():
@@ -186,7 +196,6 @@ def tenant_setup(db):
     finally:
         reset_current_tenant_id(token_a)
 
-    # Seed Tenant B
     token_b = set_current_tenant_id(pub_b.id)
     try:
         with transaction.atomic():

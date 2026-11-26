@@ -120,15 +120,12 @@ class TenantScopedTaxonomyValidationMixin:
 
         tenant_id = self.get_tenant_id()
 
-        # Updates: preserve the existing slug unless
-        # a non-empty slug is explicitly supplied.
         if self.instance is not None:
             if not attrs.get("slug"):
                 attrs.pop("slug", None)
 
             return attrs
 
-        # Creation: generate slug when omitted or blank.
         if not attrs.get("slug"):
             name = attrs.get("name")
 
@@ -374,9 +371,6 @@ class PostSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
-    # --------------------------------------------------
-    # Tenant context
-    # --------------------------------------------------
 
     def _get_tenant_id(self):
         request = self.context["request"]
@@ -396,9 +390,6 @@ class PostSerializer(serializers.ModelSerializer):
 
         return tenant_id
 
-    # --------------------------------------------------
-    # Content validation
-    # --------------------------------------------------
 
     def validate_content_json(self, value):
         if value is None:
@@ -414,9 +405,6 @@ class PostSerializer(serializers.ModelSerializer):
     def validate_content_html(self, value):
         return sanitize_post_html(value or "")
 
-    # --------------------------------------------------
-    # Category validation
-    # --------------------------------------------------
 
     def validate_category_id(self, value):
         if value is None:
@@ -436,9 +424,7 @@ class PostSerializer(serializers.ModelSerializer):
 
         return category
 
-    # --------------------------------------------------
-    # Tag validation
-    # --------------------------------------------------
+
 
     def validate_tag_ids(self, value):
         if not value:
@@ -470,10 +456,6 @@ class PostSerializer(serializers.ModelSerializer):
             for tag_id in unique_ids
         ]
 
-    # --------------------------------------------------
-    # Slug validation
-    # --------------------------------------------------
-
     def validate_slug(self, value):
         if not value:
             return ""
@@ -498,9 +480,7 @@ class PostSerializer(serializers.ModelSerializer):
 
         return value
 
-    # --------------------------------------------------
-    # Role-based publishing permissions
-    # --------------------------------------------------
+
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -530,7 +510,6 @@ class PostSerializer(serializers.ModelSerializer):
 
         published_at_in_payload = "published_at" in attrs
 
-        # Authors can only create or update drafts.
         if not can_publish:
 
             if target_status != Post.Status.DRAFT:
@@ -548,12 +527,9 @@ class PostSerializer(serializers.ModelSerializer):
                     "a publish timestamp."
                 )
 
-        # Preserve existing slug when omitted or blank
-        # during PATCH/PUT.
         if self.instance is not None and not attrs.get("slug"):
             attrs.pop("slug", None)
 
-        # Automatically set publication timestamp.
         if target_status == Post.Status.PUBLISHED:
 
             effective_published_at = attrs.get(
@@ -566,15 +542,12 @@ class PostSerializer(serializers.ModelSerializer):
             if effective_published_at is None:
                 attrs["published_at"] = timezone.now()
 
-        # Clear publication timestamp when reverting to draft.
         elif target_status == Post.Status.DRAFT:
             attrs["published_at"] = None
 
         return attrs
 
-    # --------------------------------------------------
-    # Create
-    # --------------------------------------------------
+
 
     def create(self, validated_data):
         category = validated_data.pop(
@@ -599,9 +572,7 @@ class PostSerializer(serializers.ModelSerializer):
 
         return post
 
-    # --------------------------------------------------
-    # Update
-    # --------------------------------------------------
+
 
     def update(self, instance, validated_data):
 

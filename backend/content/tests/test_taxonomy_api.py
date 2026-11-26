@@ -105,7 +105,6 @@ class TestTaxonomyRBAC:
         user = tenant_setup[actor_key]
         headers = authenticate_tenant(api_client, user, "pub-alpha")
 
-        # Create Category
         cat_create = api_client.post(
             "/api/content/categories/",
             {
@@ -121,7 +120,6 @@ class TestTaxonomyRBAC:
 
         cat_id = cat_create.data["id"]
 
-        # Update Category; preserve existing slug
         cat_patch = api_client.patch(
             f"/api/content/categories/{cat_id}/",
             {"name": "Systems Engineering"},
@@ -133,7 +131,6 @@ class TestTaxonomyRBAC:
         assert cat_patch.data["name"] == "Systems Engineering"
         assert cat_patch.data["slug"] == "backend-systems"
 
-        # Delete Category
         cat_delete = api_client.delete(
             f"/api/content/categories/{cat_id}/",
             **headers,
@@ -141,7 +138,6 @@ class TestTaxonomyRBAC:
 
         assert cat_delete.status_code == status.HTTP_204_NO_CONTENT
 
-        # Create Tag
         tag_create = api_client.post(
             "/api/content/tags/",
             {"name": "PostgreSQL"},
@@ -154,7 +150,6 @@ class TestTaxonomyRBAC:
 
         tag_id = tag_create.data["id"]
 
-        # Update Tag
         tag_patch = api_client.patch(
             f"/api/content/tags/{tag_id}/",
             {
@@ -168,7 +163,6 @@ class TestTaxonomyRBAC:
         assert tag_patch.status_code == status.HTTP_200_OK
         assert tag_patch.data["slug"] == "postgres-16"
 
-        # Delete Tag
         tag_delete = api_client.delete(
             f"/api/content/tags/{tag_id}/",
             **headers,
@@ -205,7 +199,6 @@ class TestTaxonomyRBAC:
             "pub-alpha",
         )
 
-        # Read access
         assert api_client.get(
             "/api/content/categories/",
             **author_headers,
@@ -216,7 +209,6 @@ class TestTaxonomyRBAC:
             **author_headers,
         ).status_code == status.HTTP_200_OK
 
-        # Category mutations forbidden
         assert api_client.post(
             "/api/content/categories/",
             {"name": "Unauthorized"},
@@ -236,7 +228,6 @@ class TestTaxonomyRBAC:
             **author_headers,
         ).status_code == status.HTTP_403_FORBIDDEN
 
-        # Tag mutations forbidden
         assert api_client.post(
             "/api/content/tags/",
             {"name": "UnauthorizedTag"},
@@ -268,7 +259,6 @@ class TestTaxonomyUniqueness:
             "pub-alpha",
         )
 
-        # Create Category and Tag in Tenant A
         cat = api_client.post(
             "/api/content/categories/",
             {"name": "Security"},
@@ -287,7 +277,6 @@ class TestTaxonomyUniqueness:
 
         assert tag.status_code == status.HTTP_201_CREATED
 
-        # Case-insensitive duplicate name
         dup_cat = api_client.post(
             "/api/content/categories/",
             {"name": "security"},
@@ -297,7 +286,6 @@ class TestTaxonomyUniqueness:
 
         assert dup_cat.status_code == status.HTTP_400_BAD_REQUEST
 
-        # Auto-generated slug collision
         slug_collision_cat = api_client.post(
             "/api/content/categories/",
             {"name": "Security!!!"},
@@ -307,7 +295,6 @@ class TestTaxonomyUniqueness:
 
         assert slug_collision_cat.status_code == status.HTTP_400_BAD_REQUEST
 
-        # Duplicate Tag name
         dup_tag = api_client.post(
             "/api/content/tags/",
             {"name": "python"},
@@ -317,14 +304,12 @@ class TestTaxonomyUniqueness:
 
         assert dup_tag.status_code == status.HTTP_400_BAD_REQUEST
 
-        # Switch active user to Owner B before posting to Tenant B
         headers_b = authenticate_tenant(
             api_client,
             tenant_setup["owner_b"],
             "pub-beta",
         )
 
-        # Identical names allowed in Tenant B
         cat_b = api_client.post(
             "/api/content/categories/",
             {"name": "Security"},
@@ -357,7 +342,6 @@ class TestTaxonomyTenantIsolation:
         pub_a = tenant_setup["pub_a"]
         pub_b = tenant_setup["pub_b"]
 
-        # Tenant B creates taxonomy
         headers_b = authenticate_tenant(
             api_client,
             owner_b,
@@ -382,7 +366,6 @@ class TestTaxonomyTenantIsolation:
 
         assert tag_b.status_code == status.HTTP_201_CREATED
 
-        # Tenant A queries its own taxonomy
         headers_a = authenticate_tenant(
             api_client,
             owner_a,
@@ -475,7 +458,6 @@ class TestTaxonomyCacheInvalidation:
         v_a0 = get_publication_cache_version(pub_a.id)
         v_b0 = get_publication_cache_version(pub_b.id)
 
-        # Create Category
         res = api_client.post(
             "/api/content/categories/",
             {"name": "Performance"},
@@ -492,7 +474,6 @@ class TestTaxonomyCacheInvalidation:
         assert v_a1 == v_a0 + 1
         assert get_publication_cache_version(pub_b.id) == v_b0
 
-        # Update Category
         res = api_client.patch(
             f"/api/content/categories/{cat_id}/",
             {"description": "Updated description"},
@@ -506,7 +487,6 @@ class TestTaxonomyCacheInvalidation:
 
         assert v_a2 == v_a1 + 1
 
-        # Delete Category
         res = api_client.delete(
             f"/api/content/categories/{cat_id}/",
             **headers_a,
@@ -518,7 +498,6 @@ class TestTaxonomyCacheInvalidation:
 
         assert v_a3 == v_a2 + 1
 
-        # Create Tag
         res = api_client.post(
             "/api/content/tags/",
             {"name": "Django"},
@@ -534,7 +513,6 @@ class TestTaxonomyCacheInvalidation:
 
         assert v_a4 == v_a3 + 1
 
-        # Update Tag
         res = api_client.patch(
             f"/api/content/tags/{tag_id}/",
             {"name": "Django REST Framework"},
@@ -548,7 +526,6 @@ class TestTaxonomyCacheInvalidation:
 
         assert v_a5 == v_a4 + 1
 
-        # Delete Tag
         res = api_client.delete(
             f"/api/content/tags/{tag_id}/",
             **headers_a,
@@ -560,5 +537,4 @@ class TestTaxonomyCacheInvalidation:
 
         assert v_a6 == v_a5 + 1
 
-        # Tenant B cache must remain unchanged
         assert get_publication_cache_version(pub_b.id) == v_b0
