@@ -3,8 +3,10 @@ from django.db import IntegrityError, transaction
 from django.utils.text import slugify
 
 from rest_framework import serializers
+from urllib.parse import urlsplit
 
-from content.models import Category, Tag, Post
+
+from content.models import Category, Tag, Post, Media
 from tenants.context import get_current_tenant_id
 
 from django.contrib.auth import get_user_model
@@ -602,3 +604,96 @@ class PostSerializer(serializers.ModelSerializer):
             instance.set_tags(tags or [])
 
         return instance
+
+class CloudinarySignSerializer(serializers.Serializer):
+    """
+    Validates optional Cloudinary upload parameters.
+
+    The backend generates the signature.
+    Clients cannot choose arbitrary resource types.
+    """
+
+    resource_type = serializers.ChoiceField(
+        choices=["image"],
+        default="image",
+        required=False,
+    )
+    folder_suffix = serializers.ChoiceField(
+        choices=["posts", "branding"],
+        default="posts",
+        required=False,
+    )
+
+class MediaSerializer(serializers.ModelSerializer):
+    uploaded_by_email = serializers.EmailField(
+        source="uploaded_by.email",
+        read_only=True,
+    )
+
+    class Meta:
+        model = Media
+        fields = [
+            "id",
+            "public_id",
+            "secure_url",
+            "resource_type",
+            "alt_text",
+            "width",
+            "height",
+            "bytes",
+            "format",
+            "uploaded_by_email",
+            "created_at",
+        ]
+        read_only_fields = [
+            "id",
+            "public_id",
+            "secure_url",
+            "resource_type",
+            "width",
+            "height",
+            "bytes",
+            "format",
+            "uploaded_by_email",
+            "created_at",
+        ]
+
+
+    def validate_url(self, value):
+        parsed = urlsplit(value)
+
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname != "res.cloudinary.com"
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.port is not None
+        ):
+            raise serializers.ValidationError(
+                "Media URL must be a valid HTTPS Cloudinary delivery URL."
+            )
+
+        return value
+
+    def validate_public_id(self, value):
+        request = self.context.get("request")
+
+        publication = getattr(
+            request,
+            "publication",
+            None,
+        ) if request else None
+
+        if publication is None:
+            raise serializers.ValidationError(
+                "Active publication context is required."
+            )
+
+        expected_prefix = f"publications/{publication.id}/"
+
+        if not value.startswith(expected_prefix):
+            raise serializers.ValidationError(
+                "Asset public_id must reside inside the active publication folder."
+            )
+
+        return value
