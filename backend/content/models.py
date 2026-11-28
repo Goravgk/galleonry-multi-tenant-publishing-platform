@@ -38,8 +38,6 @@ ALLOWED_HTML_TAGS = {
     "hr",
 }
 
-# Do NOT include "class" here; nh3 raises ValueError if "class" is in both
-# `attributes` and `allowed_classes`.
 ALLOWED_HTML_ATTRIBUTES = {
     "a": {"href", "title", "target"},
     "img": {"src", "alt", "title", "width", "height"},
@@ -216,6 +214,7 @@ class AutoSlugTenantModel(TenantAwareModel):
 
         self.slug = original_slug
         raise RuntimeError("Unable to generate a unique tenant slug.")
+
 class Category(AutoSlugTenantModel):
     SLUG_SOURCE_FIELD = "name"
     SLUG_FALLBACK = "category"
