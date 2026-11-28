@@ -6,4 +6,5 @@ urlpatterns = [
     path("api/auth/", include("accounts.urls")),
     path("api/publications/", include("tenants.urls")),
     path("api/content/", include("content.urls")),
+    path("api/public/", include("content.public_urls")),
 ]

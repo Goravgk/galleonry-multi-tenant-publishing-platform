@@ -150,6 +150,8 @@ REST_FRAMEWORK = {
         "token_refresh": "30/minute",
         "publication_create": "10/hour",
         "logout": "10/minute",
+        "public_report": "10/hour",
+
     },
 }
 
