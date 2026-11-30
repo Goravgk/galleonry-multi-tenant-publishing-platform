@@ -3,7 +3,6 @@ import hmac
 import secrets
 import uuid
 
-import nh3
 from django.conf import settings
 from django.db import IntegrityError, models, transaction
 from django.utils import timezone
@@ -11,75 +10,7 @@ from django.utils.text import slugify
 
 from tenants.context import get_current_tenant_id
 from tenants.models import TenantAwareModel
-
-
-ALLOWED_HTML_TAGS = {
-    "p",
-    "br",
-    "strong",
-    "b",
-    "em",
-    "i",
-    "u",
-    "s",
-    "strike",
-    "code",
-    "pre",
-    "blockquote",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "ul",
-    "ol",
-    "li",
-    "a",
-    "img",
-    "hr",
-}
-
-ALLOWED_HTML_ATTRIBUTES = {
-    "a": {"href", "title", "target"},
-    "img": {"src", "alt", "title", "width", "height"},
-}
-
-ALLOWED_CODE_LANGUAGES = {
-    "language-python",
-    "language-javascript",
-    "language-typescript",
-    "language-bash",
-    "language-json",
-    "language-sql",
-    "language-html",
-    "language-css",
-}
-
-ALLOWED_HTML_CLASSES = {
-    "pre": ALLOWED_CODE_LANGUAGES,
-    "code": ALLOWED_CODE_LANGUAGES,
-}
-
-
-def _filter_html_attribute(tag: str, attr: str, value: str) -> str | None:
-    """Only allow target='_blank' on links to prevent named-window hijacking."""
-    if tag == "a" and attr == "target":
-        return "_blank" if value == "_blank" else None
-    return value
-
-
-def sanitize_post_html(raw_html: str) -> str:
-    """Sanitize Tiptap HTML output via nh3 to neutralize XSS and UI-overlay attacks."""
-    if not raw_html:
-        return ""
-    return nh3.clean(
-        raw_html,
-        tags=ALLOWED_HTML_TAGS,
-        attributes=ALLOWED_HTML_ATTRIBUTES,
-        attribute_filter=_filter_html_attribute,
-        allowed_classes=ALLOWED_HTML_CLASSES,
-        url_schemes={"http", "https", "mailto"},
-        link_rel="noopener noreferrer nofollow",
-    )
+from content.sanitizers import sanitize_post_html
 
 
 def generate_tenant_unique_slug(

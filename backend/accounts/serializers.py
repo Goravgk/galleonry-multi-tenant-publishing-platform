@@ -109,6 +109,7 @@ class EmailTokenObtainPairSerializer(TokenObtainPairSerializer):
 
         return super().validate(attrs)
 
+
 class LogoutSerializer(serializers.Serializer):
     refresh = serializers.CharField(
         write_only=True,

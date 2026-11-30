@@ -3,7 +3,6 @@ from django.db import IntegrityError, transaction
 from django.utils.text import slugify
 
 from rest_framework import serializers
-from urllib.parse import urlsplit
 
 
 from content.models import Category, Tag, Post, Media
@@ -657,43 +656,3 @@ class MediaSerializer(serializers.ModelSerializer):
             "uploaded_by_email",
             "created_at",
         ]
-
-
-    def validate_url(self, value):
-        parsed = urlsplit(value)
-
-        if (
-            parsed.scheme != "https"
-            or parsed.hostname != "res.cloudinary.com"
-            or parsed.username is not None
-            or parsed.password is not None
-            or parsed.port is not None
-        ):
-            raise serializers.ValidationError(
-                "Media URL must be a valid HTTPS Cloudinary delivery URL."
-            )
-
-        return value
-
-    def validate_public_id(self, value):
-        request = self.context.get("request")
-
-        publication = getattr(
-            request,
-            "publication",
-            None,
-        ) if request else None
-
-        if publication is None:
-            raise serializers.ValidationError(
-                "Active publication context is required."
-            )
-
-        expected_prefix = f"publications/{publication.id}/"
-
-        if not value.startswith(expected_prefix):
-            raise serializers.ValidationError(
-                "Asset public_id must reside inside the active publication folder."
-            )
-
-        return value

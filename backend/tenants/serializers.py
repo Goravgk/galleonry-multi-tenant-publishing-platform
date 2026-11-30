@@ -1,13 +1,21 @@
 import re
 
+from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
 from django.utils.text import slugify
 from rest_framework import serializers
 
 from accounts.models import Membership
 from .models import Publication, default_theme_config
 
+User = get_user_model()
+
 HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 FONT_NAME_RE = re.compile(r"^[a-zA-Z0-9\s\-_]+$")
+ASSIGNABLE_MEMBER_ROLES = (
+    (Membership.Role.EDITOR, Membership.Role.EDITOR.label),
+    (Membership.Role.AUTHOR, Membership.Role.AUTHOR.label),
+)
 
 RESERVED_SLUGS = frozenset(
     {
@@ -137,3 +145,57 @@ class PublicationSerializer(serializers.ModelSerializer):
             else {}
         )
         return {**defaults, **existing, **cleaned}
+
+    def create(self, validated_data):
+        try:
+            with transaction.atomic():
+                return super().create(validated_data)
+        except IntegrityError as exc:
+            slug = validated_data.get("slug")
+            if slug and Publication.objects.filter(slug=slug).exists():
+                raise serializers.ValidationError({
+                    "slug": "A publication with this slug already exists."
+                }) from exc
+            raise
+
+
+class MembershipReadSerializer(serializers.ModelSerializer):
+    user_id = serializers.UUIDField(read_only=True)
+    email = serializers.EmailField(source="user.email", read_only=True)
+    full_name = serializers.CharField(
+        source="user.full_name",
+        read_only=True,
+    )
+
+    class Meta:
+        model = Membership
+        fields = [
+            "id",
+            "user_id",
+            "email",
+            "full_name",
+            "role",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
+class MembershipCreateSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    role = serializers.ChoiceField(
+        choices=ASSIGNABLE_MEMBER_ROLES,
+        default=Membership.Role.AUTHOR,
+    )
+
+    def validate_email(self, value):
+        return User.objects.normalize_email(value).strip().lower()
+
+
+class MembershipRoleUpdateSerializer(serializers.ModelSerializer):
+    role = serializers.ChoiceField(
+        choices=ASSIGNABLE_MEMBER_ROLES,
+    )
+
+    class Meta:
+        model = Membership
+        fields = ["role"]

@@ -290,12 +290,16 @@ def test_signature_matches_cloudinary_signature(
 
     assert response.status_code == status.HTTP_200_OK
 
+    params_to_sign = {
+        "timestamp": response.data["timestamp"],
+        "public_id": response.data["public_id"],
+        "overwrite": "false",
+    }
+    if response.data.get("folder"):
+        params_to_sign["folder"] = response.data["folder"]
+
     expected_signature = cloudinary.utils.api_sign_request(
-        {
-            "timestamp": response.data["timestamp"],
-            "public_id": response.data["public_id"],
-            "overwrite": False,
-        },
+        params_to_sign,
         cloudinary_settings.CLOUDINARY_API_SECRET,
     )
 
@@ -611,6 +615,46 @@ def test_unsupported_format_rejected(
     assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("secure_url", None),
+        ("format", None),
+        ("width", "1200"),
+        ("height", True),
+    ],
+)
+def test_malformed_cloudinary_metadata_is_rejected(
+    api_client,
+    tenant_setup,
+    cloudinary_asset,
+    field,
+    value,
+):
+    publication = tenant_setup["pub_a"]
+    public_id = f"publications/{publication.id}/malformed-metadata"
+    asset = {
+        **cloudinary_asset,
+        "public_id": public_id,
+        field: value,
+    }
+
+    api_client.force_authenticate(user=tenant_setup["owner_a"])
+
+    with patch(
+        "content.views_media.cloudinary.api.resource",
+        return_value=asset,
+    ):
+        response = api_client.post(
+            media_collection_url(),
+            {"public_id": public_id},
+            format="json",
+            **auth_headers(publication),
+        )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
 
 def test_duplicate_confirmation_does_not_duplicate_record(
     api_client,
@@ -812,7 +856,8 @@ def test_editor_can_delete_media(
     )
 
     with patch(
-        "content.views_media.cloudinary.uploader.destroy"
+        "content.views_media.cloudinary.uploader.destroy",
+        return_value={"result": "ok"},
     ) as mock_destroy:
 
         response = api_client.delete(
@@ -831,6 +876,67 @@ def test_editor_can_delete_media(
         type="upload",
         invalidate=True,
     )
+
+
+def test_cloudinary_delete_failure_preserves_media_record(
+    api_client,
+    tenant_setup,
+):
+    publication = tenant_setup["pub_a"]
+
+    with tenant_context(publication.id):
+        media = Media.objects.create(
+            tenant=publication,
+            uploaded_by=tenant_setup["owner_a"],
+            public_id=f"publications/{publication.id}/image",
+            secure_url="https://res.cloudinary.com/demo/image/upload/image.jpg",
+            resource_type="image",
+        )
+
+    api_client.force_authenticate(
+        user=tenant_setup["editor_a"]
+    )
+
+    with patch(
+        "content.views_media.cloudinary.uploader.destroy",
+        side_effect=cloudinary.exceptions.Error("Cloudinary unavailable"),
+    ):
+        response = api_client.delete(
+            media_detail_url(media),
+            **auth_headers(publication),
+        )
+
+    assert response.status_code == status.HTTP_502_BAD_GATEWAY
+
+    with tenant_context(publication.id):
+        assert Media.objects.filter(id=media.id).exists()
+
+
+@pytest.mark.parametrize("resource", [None, []])
+def test_non_object_cloudinary_metadata_is_rejected(
+    api_client,
+    tenant_setup,
+    resource,
+):
+    publication = tenant_setup["pub_a"]
+    public_id = f"publications/{publication.id}/invalid-metadata"
+
+    api_client.force_authenticate(
+        user=tenant_setup["owner_a"]
+    )
+
+    with patch(
+        "content.views_media.cloudinary.api.resource",
+        return_value=resource,
+    ):
+        response = api_client.post(
+            media_collection_url(),
+            {"public_id": public_id},
+            format="json",
+            **auth_headers(publication),
+        )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
 def test_cross_tenant_media_delete_returns_404(

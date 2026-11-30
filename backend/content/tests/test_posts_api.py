@@ -1117,6 +1117,14 @@ class TestPostsAPI:
 
             Post.objects.create(
                 tenant=pub_a,
+                author=editor_a,
+                title="Scheduled Django Guide",
+                status=Post.Status.PUBLISHED,
+                published_at=timezone.now() + timedelta(days=1),
+            )
+
+            Post.objects.create(
+                tenant=pub_a,
                 author=author_a1,
                 title="Draft React Notes",
                 excerpt="Frontend setup",
@@ -1136,6 +1144,16 @@ class TestPostsAPI:
 
         assert len(items_status) == 1
         assert items_status[0]["title"] == "Published Django Guide"
+
+        res_scheduled = api_client.get(
+            f"{POSTS_URL}?status=scheduled",
+            **tenant_headers(pub_a.slug),
+        )
+
+        assert res_scheduled.status_code == status.HTTP_200_OK
+        items_scheduled = get_results(res_scheduled)
+        assert len(items_scheduled) == 1
+        assert items_scheduled[0]["title"] == "Scheduled Django Guide"
 
         res_cat = api_client.get(
             f"{POSTS_URL}?category={cat_a.slug}",
@@ -1158,8 +1176,9 @@ class TestPostsAPI:
 
         items_me = get_results(res_me)
 
-        assert len(items_me) == 1
-        assert items_me[0]["author"]["id"] == str(editor_a.id)
+        assert len(items_me) == 2
+        assert all(item["author"]["id"] == str(editor_a.id) for item in items_me)
+
 
         res_search = api_client.get(
             f"{POSTS_URL}?search=React",

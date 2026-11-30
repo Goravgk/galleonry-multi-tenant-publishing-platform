@@ -11,6 +11,7 @@ const TOKEN_REFRESH_URL = `${API_BASE_URL}/auth/token/refresh/`;
 export const STORAGE_KEYS = {
   ACCESS_TOKEN: "mtp_access_token",
   REFRESH_TOKEN: "mtp_refresh_token",
+  USER_PROFILE: "mtp_user_profile",
   ACTIVE_PUBLICATION_SLUG: "mtp_active_publication_slug",
 };
 
@@ -19,7 +20,7 @@ const DEFAULT_HEADERS = {
   Accept: "application/json",
 };
 
-const REQUEST_TIMEOUT = 15000;
+const REQUEST_TIMEOUT = 30000;
 
 export const publicApi = axios.create({
   baseURL: `${API_BASE_URL}/public`,
@@ -34,15 +35,22 @@ export const dashboardApi = axios.create({
 });
 
 let refreshPromise = null;
-
 let isRedirecting = false;
+let refreshGeneration = 0;
 
 export function resetRedirectState() {
   isRedirecting = false;
+  refreshGeneration += 1;
+  refreshPromise = null;
 }
+
 function handleAuthenticationFailure() {
+  refreshGeneration += 1;
+  refreshPromise = null;
+
   localStorage.removeItem(STORAGE_KEYS.ACCESS_TOKEN);
   localStorage.removeItem(STORAGE_KEYS.REFRESH_TOKEN);
+  localStorage.removeItem(STORAGE_KEYS.USER_PROFILE);
   localStorage.removeItem(STORAGE_KEYS.ACTIVE_PUBLICATION_SLUG);
 
   window.dispatchEvent(new Event("auth:logout"));
@@ -63,6 +71,7 @@ async function refreshAccessToken() {
     return refreshPromise;
   }
 
+  const generation = refreshGeneration;
   const refreshToken = localStorage.getItem(
     STORAGE_KEYS.REFRESH_TOKEN
   );
@@ -72,7 +81,7 @@ async function refreshAccessToken() {
     throw new Error("Refresh token not found.");
   }
 
-  refreshPromise = axios
+  const pendingRefresh = axios
     .post(
       TOKEN_REFRESH_URL,
       {
@@ -84,6 +93,10 @@ async function refreshAccessToken() {
       }
     )
     .then(({ data }) => {
+      if (generation !== refreshGeneration) {
+        throw new Error("Authentication session changed.");
+      }
+
       if (!data?.access) {
         throw new Error("Invalid token refresh response.");
       }
@@ -105,14 +118,33 @@ async function refreshAccessToken() {
       return data.access;
     })
     .catch((error) => {
-      handleAuthenticationFailure();
+      const status = error?.response?.status;
+      const refreshRejected =
+        status === 400 ||
+        status === 401 ||
+        status === 403 ||
+        error?.message === "Invalid token refresh response.";
+
+      if (generation === refreshGeneration && refreshRejected) {
+        handleAuthenticationFailure();
+      }
+
       throw error;
-    })
-    .finally(() => {
-      refreshPromise = null;
     });
 
-  return refreshPromise;
+  refreshPromise = pendingRefresh;
+
+  try {
+    return await pendingRefresh;
+  } finally {
+    if (refreshPromise === pendingRefresh) {
+      refreshPromise = null;
+    }
+  }
+}
+
+export function refreshStoredAccessToken() {
+  return refreshAccessToken();
 }
 
 dashboardApi.interceptors.request.use(
@@ -166,6 +198,7 @@ dashboardApi.interceptors.response.use(
     const isAuthEndpoint =
       requestUrl.includes("/auth/login/") ||
       requestUrl.includes("/auth/register/") ||
+      requestUrl.includes("/auth/logout/") ||
       requestUrl.includes("/auth/token/refresh/");
 
     if (isAuthEndpoint || originalRequest._retry) {

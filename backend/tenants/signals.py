@@ -99,21 +99,34 @@ def invalidate_post_cache(
     between publications.
     """
 
-    publication_ids = {
-        getattr(instance, "tenant_id", None),
-    }
-
     previous_publication_id = getattr(
         instance,
         "_previous_publication_id",
         None,
     )
+    previous_status = getattr(
+        instance,
+        "_previous_status",
+        None,
+    )
 
-    if previous_publication_id is not None:
+    publication_ids = set()
+    current_publication_id = getattr(
+        instance,
+        "tenant_id",
+        None,
+    )
+
+    if instance.status == Post.Status.PUBLISHED:
+        publication_ids.add(current_publication_id)
+
+    if previous_status == Post.Status.PUBLISHED:
         publication_ids.add(previous_publication_id)
 
     if hasattr(instance, "_previous_publication_id"):
         delattr(instance, "_previous_publication_id")
+    if hasattr(instance, "_previous_status"):
+        delattr(instance, "_previous_status")
 
     _invalidate_publication_ids(
         publication_ids - {None},
@@ -218,19 +231,22 @@ def capture_previous_post_publication(
 
     if instance._state.adding or not instance.pk:
         instance._previous_publication_id = None
+        instance._previous_status = None
         return
 
-    previous_publication_id = (
+    previous = (
         Post.unscoped.using(using)
         .filter(pk=instance.pk)
-        .values_list(
-            "tenant_id",
-            flat=True,
-        )
+        .values("tenant_id", "status")
         .first()
     )
 
-    instance._previous_publication_id = previous_publication_id
+    instance._previous_publication_id = (
+        previous["tenant_id"] if previous is not None else None
+    )
+    instance._previous_status = (
+        previous["status"] if previous is not None else None
+    )
 
 
 def _get_post_publication_ids(

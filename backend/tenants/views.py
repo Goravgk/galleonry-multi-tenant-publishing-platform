@@ -1,14 +1,23 @@
 from django.db import transaction
 from django.db.models import OuterRef, Subquery
+from django.shortcuts import get_object_or_404
 from rest_framework import generics, permissions
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.response import Response
+from rest_framework import status
 from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.views import APIView
 
-from accounts.models import Membership
+from accounts.models import Membership, User
 from accounts.permissions import role_can
 
 from .models import Publication
-from .serializers import PublicationSerializer
+from .serializers import (
+    MembershipCreateSerializer,
+    MembershipReadSerializer,
+    MembershipRoleUpdateSerializer,
+    PublicationSerializer,
+)
 
 
 def _publications_for_user(user):
@@ -57,27 +66,168 @@ class PublicationListCreateView(generics.ListCreateAPIView):
         publication.my_role = Membership.Role.OWNER
 
 
-class PublicationDetailView(generics.RetrieveUpdateAPIView):
+class PublicationDetailView(generics.RetrieveUpdateDestroyAPIView):
     """
-    GET   /api/publications/<slug>/ -> Retrieve publication details (members only).
-    PATCH /api/publications/<slug>/ -> Update publication settings (authorized roles only).
+    GET    /api/publications/<slug>/ -> Retrieve publication details.
+    PATCH  /api/publications/<slug>/ -> Update publication settings.
+    DELETE /api/publications/<slug>/ -> Deactivate a publication (owner only).
     """
 
     serializer_class = PublicationSerializer
     permission_classes = [permissions.IsAuthenticated]
     lookup_field = "slug"
-    http_method_names = ["get", "patch", "head", "options"]
+    http_method_names = [
+        "get",
+        "patch",
+        "delete",
+        "head",
+        "options",
+    ]
 
     def get_queryset(self):
         return _publications_for_user(self.request.user)
 
     def get_object(self):
-        publication = super().get_object()  
-        action = (
-            "publication.update"
-            if self.request.method == "PATCH"
-            else "publication.view"
-        )
+        publication = super().get_object()
+        action = {
+            "PATCH": "publication.update",
+            "DELETE": "publication.delete",
+        }.get(self.request.method, "publication.view")
+
         if not role_can(publication.my_role, action):
-            raise PermissionDenied("You do not have permission to perform this action.")
+            raise PermissionDenied(
+                "You do not have permission to perform this action."
+            )
+
         return publication
+
+    def perform_destroy(self, instance):
+        with transaction.atomic():
+            instance.is_active = False
+            instance.save(update_fields=["is_active", "updated_at"])
+
+
+def _publication_for_member_action(user, slug, action):
+    publication = get_object_or_404(
+        _publications_for_user(user),
+        slug=slug,
+    )
+
+    if not role_can(publication.my_role, action):
+        raise PermissionDenied(
+            "You do not have permission to perform this action."
+        )
+
+    return publication
+
+
+class PublicationMembersView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, slug):
+        publication = _publication_for_member_action(
+            request.user,
+            slug,
+            "member.view",
+        )
+        memberships = (
+            Membership.objects.filter(publication=publication)
+            .select_related("user")
+            .order_by("created_at", "pk")
+        )
+
+        return Response(
+            MembershipReadSerializer(memberships, many=True).data,
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request, slug):
+        publication = _publication_for_member_action(
+            request.user,
+            slug,
+            "member.invite",
+        )
+        serializer = MembershipCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = User.objects.filter(
+            email__iexact=serializer.validated_data["email"],
+            is_active=True,
+        ).first()
+
+        if user is None:
+            raise NotFound({
+                "email": "No active account exists with this email."
+            })
+
+        membership, created = Membership.objects.get_or_create(
+            publication=publication,
+            user=user,
+            defaults={"role": serializer.validated_data["role"]},
+        )
+
+        if not created:
+            raise ValidationError({
+                "email": "This user is already a publication member."
+            })
+
+        return Response(
+            MembershipReadSerializer(membership).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class PublicationMemberDetailView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def patch(self, request, slug, membership_id):
+        publication = _publication_for_member_action(
+            request.user,
+            slug,
+            "member.update_role",
+        )
+
+        with transaction.atomic():
+            membership = get_object_or_404(
+                Membership.objects.select_for_update().select_related("user"),
+                publication=publication,
+                pk=membership_id,
+            )
+
+            if membership.user_id == publication.owner_id:
+                raise ValidationError(
+                    "The publication owner cannot be assigned another role."
+                )
+
+            serializer = MembershipRoleUpdateSerializer(
+                membership,
+                data=request.data,
+                partial=True,
+            )
+            serializer.is_valid(raise_exception=True)
+            membership = serializer.save()
+
+        return Response(
+            MembershipReadSerializer(membership).data,
+            status=status.HTTP_200_OK,
+        )
+
+    def delete(self, request, slug, membership_id):
+        publication = _publication_for_member_action(
+            request.user,
+            slug,
+            "member.remove",
+        )
+        membership = get_object_or_404(
+            Membership.objects.select_related("user"),
+            publication=publication,
+            pk=membership_id,
+        )
+
+        if membership.user_id == publication.owner_id:
+            raise ValidationError(
+                "The publication owner cannot be removed."
+            )
+
+        membership.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)

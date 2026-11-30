@@ -30,12 +30,7 @@ ALLOWED_TAGS = {
     "figure",
     "figcaption",
     "img",
-    "table",
-    "thead",
-    "tbody",
-    "tr",
-    "th",
-    "td",
+    
 }
 
 
@@ -58,14 +53,7 @@ ALLOWED_ATTRIBUTES = {
     "pre": {
         "class",
     },
-    "th": {
-        "colspan",
-        "rowspan",
-    },
-    "td": {
-        "colspan",
-        "rowspan",
-    },
+   
 }
 
 
@@ -101,6 +89,6 @@ def sanitize_post_html(value: str) -> str:
             "https",
             "mailto",
         },
-        link_rel="noopener noreferrer",
+        link_rel="noopener noreferrer nofollow",
         strip_comments=True,
     )

@@ -6,8 +6,8 @@ import {
 
 import { Loader2 } from "lucide-react";
 
-import { useAuth } from "../context/AuthContext";
-import { useActivePublication } from "../context/ActivePublicationContext";
+import { useAuth } from "../context/AuthContextValue";
+import { useActivePublication } from "../context/ActivePublicationContextValue";
 
 function LoadingScreen({
   message = "Loading workspace...",

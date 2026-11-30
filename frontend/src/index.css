@@ -2,6 +2,15 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap');
 
 @import "tailwindcss";
+@plugin "@tailwindcss/typography";
+
+.tiptap:not(.ProseMirror-focused) p.is-editor-empty:first-child::before {
+  color: #a8a29e;
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
 
 @theme {
   --font-display: "Newsreader", serif;
@@ -44,13 +53,20 @@
 }
 
 @layer base {
+  html,
+  body {
+    overflow-x: hidden;
+    overscroll-behavior: none;
+    background-color: #f6f5f2;
+  }
+
   :root {
     --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   }
 
   body {
     font-family: var(--font-sans);
-    @apply bg-white text-slate-900 antialiased;
+    @apply text-slate-900 antialiased;
   }
 
   button,

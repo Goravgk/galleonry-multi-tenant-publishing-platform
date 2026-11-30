@@ -1,6 +1,7 @@
 
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 
 from rest_framework import viewsets
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -8,6 +9,7 @@ from rest_framework.permissions import (
     SAFE_METHODS,
     IsAuthenticated,
 )
+from rest_framework.pagination import PageNumberPagination
 
 from accounts.permissions import (
     HasTenantPermission,
@@ -26,8 +28,13 @@ from content.serializers import (
     TagSerializer,
 )
 
-from tenants.cache import bump_publication_cache_version
 from tenants.context import get_current_tenant_id
+
+
+class PostPagination(PageNumberPagination):
+    page_size = 10
+    page_size_query_param = "page_size"
+    max_page_size = 100
 
 
 
@@ -90,32 +97,18 @@ class BaseTenantTaxonomyViewSet(viewsets.ModelViewSet):
                 tenant_id=tenant_id
             )
 
-            transaction.on_commit(
-                lambda tenant_id=tenant_id:
-                    bump_publication_cache_version(tenant_id)
-            )
-
     def perform_update(self, serializer):
-        tenant_id = self.get_tenant_id()
+        self.get_tenant_id()
 
         with transaction.atomic():
             serializer.save()
 
-            transaction.on_commit(
-                lambda tenant_id=tenant_id:
-                    bump_publication_cache_version(tenant_id)
-            )
-
     def perform_destroy(self, instance):
-        tenant_id = self.get_tenant_id()
+        self.get_tenant_id()
 
         with transaction.atomic():
             instance.delete()
 
-            transaction.on_commit(
-                lambda tenant_id=tenant_id:
-                    bump_publication_cache_version(tenant_id)
-            )
 
 
 
@@ -166,6 +159,17 @@ class PostViewSet(viewsets.ModelViewSet):
 
     model = Post
     serializer_class = PostSerializer
+    pagination_class = PostPagination
+    ordering_fields = frozenset(
+        {
+            "updated_at",
+            "-updated_at",
+            "created_at",
+            "-created_at",
+            "title",
+            "-title",
+        }
+    )
 
     permission_classes = [
         IsAuthenticated,
@@ -211,12 +215,6 @@ class PostViewSet(viewsets.ModelViewSet):
         return tenant_id
 
 
-    def _invalidate_publication_cache(self, tenant_id):
-        transaction.on_commit(
-            lambda tenant_id=tenant_id:
-                bump_publication_cache_version(tenant_id)
-        )
-
     def get_queryset(self):
         tenant_id = self._require_tenant_id()
 
@@ -237,25 +235,45 @@ class PostViewSet(viewsets.ModelViewSet):
 
             params = self.request.query_params
 
-            status_param = params.get("status")
+            status_param = (
+                params.get("status") or ""
+            ).strip().lower()
 
-            if status_param in {
+            if status_param == "scheduled":
+                queryset = queryset.filter(
+                    status=Post.Status.PUBLISHED,
+                    published_at__gt=timezone.now(),
+                )
+            elif status_param == Post.Status.PUBLISHED:
+                queryset = queryset.filter(
+                    status=Post.Status.PUBLISHED,
+                    published_at__isnull=False,
+                    published_at__lte=timezone.now(),
+                )
+            elif status_param in {
                 Post.Status.DRAFT,
-                Post.Status.PUBLISHED,
                 Post.Status.ARCHIVED,
             }:
                 queryset = queryset.filter(
                     status=status_param
                 )
+            elif status_param:
+                raise ValidationError({
+                    "status": "Invalid post status filter."
+                })
 
-            category_slug = params.get("category")
+            category_slug = (
+                params.get("category") or ""
+            ).strip().lower()
 
             if category_slug:
                 queryset = queryset.filter(
                     category__slug=category_slug
                 )
 
-            author_param = params.get("author")
+            author_param = (
+                params.get("author") or ""
+            ).strip().lower()
 
             if author_param == "me":
                 queryset = queryset.filter(
@@ -272,9 +290,26 @@ class PostViewSet(viewsets.ModelViewSet):
                     | Q(excerpt__icontains=search_query)
                 )
 
+            tag_slug = (params.get("tag") or "").strip().lower()
+            if tag_slug:
+                queryset = queryset.filter(
+                    tags__slug=tag_slug
+                ).distinct()
+
+            ordering = (
+                params.get("ordering") or "-updated_at"
+            ).strip()
+            if ordering not in self.ordering_fields:
+                raise ValidationError({
+                    "ordering": "Invalid post ordering."
+                })
+        else:
+            ordering = "-updated_at"
+
         return queryset.order_by(
-            "-updated_at",
-            "-created_at"
+            ordering,
+            "-created_at",
+            "-pk",
         )
 
 
@@ -284,51 +319,22 @@ class PostViewSet(viewsets.ModelViewSet):
 
         with transaction.atomic():
 
-            post = serializer.save(
+            serializer.save(
                 tenant_id=tenant_id,
                 author=self.request.user
             )
 
-            if post.status == Post.Status.PUBLISHED:
-                self._invalidate_publication_cache(
-                    tenant_id
-                )
-
 
 
     def perform_update(self, serializer):
-        tenant_id = self._require_tenant_id()
-
-        was_published = (
-            serializer.instance.status == Post.Status.PUBLISHED
-        )
+        self._require_tenant_id()
 
         with transaction.atomic():
-
-            post = serializer.save()
-
-            is_published = (
-                post.status == Post.Status.PUBLISHED
-            )
-
-            if was_published or is_published:
-                self._invalidate_publication_cache(
-                    tenant_id
-                )
+            serializer.save()
 
 
     def perform_destroy(self, instance):
-        tenant_id = self._require_tenant_id()
-
-        was_published = (
-            instance.status == Post.Status.PUBLISHED
-        )
+        self._require_tenant_id()
 
         with transaction.atomic():
-
             instance.delete()
-
-            if was_published:
-                self._invalidate_publication_cache(
-                    tenant_id
-                )

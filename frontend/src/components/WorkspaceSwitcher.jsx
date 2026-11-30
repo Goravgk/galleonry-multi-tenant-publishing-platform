@@ -11,16 +11,10 @@ import {
   AlertCircle,
 } from "lucide-react";
 
-import { useActivePublication } from "../context/ActivePublicationContext";
+import { useActivePublication } from "../context/ActivePublicationContextValue";
+import { getPublicationsErrorMessage } from "../utils/publicationError";
 
 const MAX_SLUG_LENGTH = 50;
-
-const ROLE_BADGE_STYLES = {
-  Owner: "bg-stone-100 text-stone-700",
-  Editor: "bg-stone-100 text-stone-700",
-  Author: "bg-stone-100 text-stone-700",
-};
-
 
 function slugify(text = "") {
   return text
@@ -102,7 +96,7 @@ export function WorkspaceSwitcher() {
     } catch (err) {
       setSwitchError(
         err?.response?.data?.detail ||
-        err?.message ||
+        getPublicationsErrorMessage(err) ||
         "Unable to switch publication."
       );
     } finally {
@@ -382,7 +376,7 @@ export function CreatePublicationModal({
         apiError?.slug?.[0] ||
         apiError?.name?.[0] ||
         apiError?.description?.[0] ||
-        error?.message ||
+        getPublicationsErrorMessage(error) ||
         "Failed to create publication. Please try again.";
 
       setErrorMessage(

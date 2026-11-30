@@ -1,14 +1,7 @@
 import { LoaderCircle } from "lucide-react";
 import { Navigate, Outlet } from "react-router";
 
-import { useActivePublication } from "../context/ActivePublicationContext";
-
-
-export const ROLES = Object.freeze({
-  OWNER: "Owner",
-  EDITOR: "Editor",
-  AUTHOR: "Author",
-});
+import { useActivePublication } from "../context/ActivePublicationContextValue";
 
 
 export function RoleGuard({
@@ -70,28 +63,16 @@ export function RoleGuard({
   ];
 
   if (requiredActions.length > 0) {
-    let hasPermission = false;
+    const permissionResults = requiredActions.map(
+      (permission) =>
+        typeof permission === "string" &&
+        Boolean(permission.trim()) &&
+        can(permission, resource) === true
+    );
 
-    try {
-      const permissionResults = requiredActions.map(
-        (permission) => {
-          if (
-            typeof permission !== "string" ||
-            !permission.trim()
-          ) {
-            return false;
-          }
-
-          return can(permission, resource) === true;
-        }
-      );
-
-      hasPermission = requireAll
-        ? permissionResults.every(Boolean)
-        : permissionResults.some(Boolean);
-    } catch {
-      hasPermission = false;
-    }
+    const hasPermission = requireAll
+      ? permissionResults.every(Boolean)
+      : permissionResults.some(Boolean);
 
     if (!hasPermission) {
       return handleUnauthorized();
