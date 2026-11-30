@@ -123,7 +123,12 @@ class PublicationAndTenantTests(TestCase):
             f"/api/publications/{pub.slug}/",
             {
                 "slug": "new-slug",
-                "theme_config": {"accent_color": "#10b981"},
+                "theme_config": {
+                    "accent_color": "#10b981",
+                    "surface_tone": "warm-paper",
+                    "font_pairing": "classic-mono",
+                    "header_style": "left-aligned",
+                },
             },
             format="json",
         )
@@ -131,6 +136,15 @@ class PublicationAndTenantTests(TestCase):
         self.assertEqual(res_owner.data["slug"], "core-blog")
         self.assertEqual(res_owner.data["theme_config"]["accent_color"], "#10b981")
         self.assertEqual(res_owner.data["theme_config"]["primary_color"], "#0f172a")
+        self.assertEqual(
+            res_owner.data["theme_config"]["surface_tone"], "warm-paper"
+        )
+        self.assertEqual(
+            res_owner.data["theme_config"]["font_pairing"], "classic-mono"
+        )
+        self.assertEqual(
+            res_owner.data["theme_config"]["header_style"], "left-aligned"
+        )
 
     def test_invalid_theme_config_hex_or_font_rejected(self):
         pub = Publication.objects.create(name="Theme Pub", owner=self.owner)
@@ -152,6 +166,13 @@ class PublicationAndTenantTests(TestCase):
             format="json",
         )
         self.assertEqual(res_bad_font.status_code, status.HTTP_400_BAD_REQUEST)
+
+        res_bad_layout = self.client.patch(
+            f"/api/publications/{pub.slug}/",
+            {"theme_config": {"header_style": "fixed; top:0"}},
+            format="json",
+        )
+        self.assertEqual(res_bad_layout.status_code, status.HTTP_400_BAD_REQUEST)
 
     @unittest.skipUnless(connection.vendor == "postgresql", "PostgreSQL GUC required")
     def test_tenant_context_restores_on_exit_and_exception(self):

@@ -12,6 +12,24 @@ User = get_user_model()
 
 HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 FONT_NAME_RE = re.compile(r"^[a-zA-Z0-9\s\-_]+$")
+THEME_CONFIG_CHOICES = {
+    "surface_tone": {
+        "pure-white",
+        "warm-paper",
+        "stone",
+    },
+    "font_pairing": {
+        "editorial-serif",
+        "editorial-contrast",
+        "clean-sans",
+        "classic-mono",
+    },
+    "header_style": {
+        "centered",
+        "left-aligned",
+        "minimal",
+    },
+}
 ASSIGNABLE_MEMBER_ROLES = (
     (Membership.Role.EDITOR, Membership.Role.EDITOR.label),
     (Membership.Role.AUTHOR, Membership.Role.AUTHOR.label),
@@ -136,6 +154,13 @@ class PublicationSerializer(serializers.ModelSerializer):
                     raise serializers.ValidationError(
                         f"'{key}' contains invalid characters."
                     )
+            elif (
+                key in THEME_CONFIG_CHOICES
+                and trimmed not in THEME_CONFIG_CHOICES[key]
+            ):
+                raise serializers.ValidationError(
+                    f"'{key}' must be one of the supported theme options."
+                )
 
             cleaned[key] = trimmed
 

@@ -5,7 +5,6 @@ import {
   Navigate,
   Route,
   Routes,
-  useParams,
 } from "react-router";
 
 import { AuthProvider } from "./context/AuthContext";
@@ -31,6 +30,15 @@ const PostsList = lazy(() =>
 const PostEditor = lazy(() =>
   import("./pages/dashboard/PostEditor")
 );
+const Team = lazy(() =>
+  import("./pages/dashboard/Team")
+);
+const ThemeSettings = lazy(() =>
+  import("./pages/dashboard/ThemeSettings")
+);
+const PublicBlogPage = lazy(() =>
+  import("./pages/PublicBlog")
+);
 
 function RouteLoading() {
   return (
@@ -39,33 +47,6 @@ function RouteLoading() {
       role="status"
     >
       Loading page...
-    </div>
-  );
-}
-
-function DashboardSectionPlaceholder({ title }) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-      <h1 className="text-xl font-bold text-slate-900">{title}</h1>
-      <p className="mt-1 text-sm text-slate-500">Coming soon.</p>
-    </div>
-  );
-}
-
-function PublicBlogPlaceholder() {
-  const { slug, postSlug } = useParams();
-
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
-      <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-        <span className="rounded bg-indigo-50 px-2.5 py-1 font-mono text-xs tracking-wider text-indigo-600 uppercase">
-          Public Reader View
-        </span>
-
-        <h1 className="mt-4 text-xl font-bold text-slate-900">
-          {postSlug ? `Post: ${postSlug}` : `Publication: ${slug}`}
-        </h1>
-      </div>
     </div>
   );
 }
@@ -149,15 +130,14 @@ function AppRoutes() {
 
           <Route
             element={
-              <RoleGuard action="team:view" redirectTo="/dashboard" />
+              <RoleGuard
+                action="team:view"
+                redirectTo="/dashboard"
+                showLoading
+              />
             }
           >
-            <Route
-              path="team"
-              element={
-                <DashboardSectionPlaceholder title="Team Management" />
-              }
-            />
+            <Route path="team" element={<Team />} />
           </Route>
 
           <Route
@@ -166,24 +146,20 @@ function AppRoutes() {
                 actions={["theme:update", "publication:update"]}
                 requireAll={false}
                 redirectTo="/dashboard"
+                showLoading
               />
             }
           >
-            <Route
-              path="settings"
-              element={
-                <DashboardSectionPlaceholder title="Theme & Settings" />
-              }
-            />
+            <Route path="settings" element={<ThemeSettings />} />
           </Route>
         </Route>
       </Route>
 
-      <Route path="/blog/:slug" element={<PublicBlogPlaceholder />} />
+      <Route path="/blog/:slug" element={<PublicBlogPage />} />
 
       <Route
         path="/blog/:slug/:postSlug"
-        element={<PublicBlogPlaceholder />}
+        element={<PublicBlogPage />}
       />
 
       <Route path="*" element={<NotFoundPage />} />

@@ -21,6 +21,9 @@ def default_theme_config() -> dict:
         "text_color": "#1e293b",
         "heading_font": "Inter",
         "body_font": "Inter",
+        "surface_tone": "pure-white",
+        "font_pairing": "editorial-serif",
+        "header_style": "centered",
     }
 
 
