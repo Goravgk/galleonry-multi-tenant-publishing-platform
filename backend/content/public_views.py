@@ -32,8 +32,8 @@ from django.contrib.postgres.search import (
     SearchVector,
 )
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Count, Q, QuerySet
-from django.http import Http404
 from django.utils import timezone
 
 from rest_framework import generics, status
@@ -60,9 +60,7 @@ from content.public_serializers import (
 )
 from tenants.cache import build_publication_cache_key
 from tenants.context import (
-    TenantActivation,
-    deactivate_tenant,
-    resolve_public_publication,
+    PublicPublicationMixin,
 )
 from tenants.models import Publication
 
@@ -103,81 +101,9 @@ class PublicReportThrottle(ScopedRateThrottle):
     scope = "public_report"
 
 
-
-class PublicPublicationMixin:
-    """
-    Resolve the active publication and initialize tenant isolation.
-
-    Execution order:
-
-    1. Resolve Publication by public slug.
-    2. Activate Python ContextVar.
-    3. Activate PostgreSQL transaction-local RLS.
-    4. Execute DRF authentication, throttling, and permissions.
-    5. Execute the view handler.
-    6. Restore the previous tenant context during finalization.
-
-    Requires ATOMIC_REQUESTS=True or an explicit transaction.atomic()
-    surrounding the complete request lifecycle.
-    """
-
+class PublicContentMixin(PublicPublicationMixin):
     authentication_classes = []
     permission_classes = [AllowAny]
-
-    publication: Publication
-    _tenant_activation: TenantActivation | None = None
-
-    def initial(self, request, *args, **kwargs) -> None:
-        """
-        Activate tenant isolation before DRF throttles and permissions.
-        """
-
-        slug = (
-            self.kwargs.get("slug") or ""
-        ).strip().lower()
-
-        if not slug:
-            raise Http404("Publication not found.")
-
-        self.publication, self._tenant_activation = (
-            resolve_public_publication(slug)
-        )
-
-        try:
-            super().initial(request, *args, **kwargs)
-
-        except Exception:
-            if self._tenant_activation is not None:
-                deactivate_tenant(self._tenant_activation)
-                self._tenant_activation = None
-
-            raise
-
-    def finalize_response(
-        self,
-        request,
-        response,
-        *args,
-        **kwargs,
-    ):
-        """
-        Restore previous Python and PostgreSQL tenant contexts.
-
-        Runs after successful responses and handled DRF exceptions.
-        """
-
-        try:
-            return super().finalize_response(
-                request,
-                response,
-                *args,
-                **kwargs,
-            )
-
-        finally:
-            if self._tenant_activation is not None:
-                deactivate_tenant(self._tenant_activation)
-                self._tenant_activation = None
 
     def get_published_posts_queryset(
         self,
@@ -239,7 +165,7 @@ def get_current_cache_minute() -> str:
 
 
 class PublicPublicationDetailView(
-    PublicPublicationMixin,
+    PublicContentMixin,
     APIView,
 ):
     """
@@ -292,7 +218,7 @@ class PublicPublicationDetailView(
 
 
 class PublicPostListView(
-    PublicPublicationMixin,
+    PublicContentMixin,
     generics.ListAPIView,
 ):
     """
@@ -475,7 +401,7 @@ class PublicPostListView(
 
 
 class PublicPostDetailView(
-    PublicPublicationMixin,
+    PublicContentMixin,
     APIView,
 ):
     """
@@ -602,19 +528,12 @@ def _get_public_taxonomy_queryset(
         .order_by("name")
     )
 
-    try:
-        model._meta.get_field("is_active")
-    except Exception:
-        pass
-    else:
-        queryset = queryset.filter(is_active=True)
-
     return queryset
 
 
 
 class PublicTaxonomiesView(
-    PublicPublicationMixin,
+    PublicContentMixin,
     APIView,
 ):
     """
@@ -726,7 +645,7 @@ def _extract_client_ip(request) -> str:
 
 
 class PublicPostReportView(
-    PublicPublicationMixin,
+    PublicContentMixin,
     APIView,
 ):
     """
@@ -778,28 +697,33 @@ class PublicPostReportView(
         ip_hash = hash_reporter_ip(raw_ip)
 
 
-        if ip_hash and Report.objects.filter(
-            tenant_id=self.publication.id,
-            post=post,
-            reporter_ip_hash=ip_hash,
-            status=Report.Status.OPEN,
-        ).exists():
-
-            return Response(
-                {
-                    "detail": (
-                        "You have already reported this post."
-                    ),
-                },
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
+        with transaction.atomic():
+            post = generics.get_object_or_404(
+                self.get_published_posts_queryset()
+                .select_for_update(of=("self",)),
+                pk=post.pk,
             )
 
+            if ip_hash and Report.objects.filter(
+                tenant_id=self.publication.id,
+                post=post,
+                reporter_ip_hash=ip_hash,
+                status=Report.Status.OPEN,
+            ).exists():
+                return Response(
+                    {
+                        "detail": (
+                            "You have already reported this post."
+                        ),
+                    },
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
 
-        report = serializer.save(
-            tenant=self.publication,
-            post=post,
-            reporter_ip_hash=ip_hash,
-        )
+            report = serializer.save(
+                tenant=self.publication,
+                post=post,
+                reporter_ip_hash=ip_hash,
+            )
 
         return Response(
             {

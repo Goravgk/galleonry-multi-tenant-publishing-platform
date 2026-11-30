@@ -1,20 +1,12 @@
 
 import { dashboardApi } from "./client";
-
+import { getListResults } from "./response";
 
 async function list() {
   const { data } = await dashboardApi.get("/publications/");
-
-  if (Array.isArray(data?.results)) {
-    return data.results;
-  }
-
-  if (Array.isArray(data)) {
-    return data;
-  }
-
-  return [];
+  return getListResults(data, "publications");
 }
+
 async function create(payload) {
   if (!payload?.name?.trim()) {
     throw new Error("Publication name is required.");

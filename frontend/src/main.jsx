@@ -9,7 +9,6 @@ import {
 import './index.css';
 import App from './App.jsx';
 
-// Configure React Query
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

@@ -1,4 +1,5 @@
 
+import logging
 import time
 import uuid
 
@@ -9,9 +10,12 @@ import cloudinary.api
 import cloudinary.uploader
 import cloudinary.utils
 
+from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 
 from rest_framework import serializers, status
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -27,10 +31,12 @@ from content.serializers import (
     MediaSerializer,
 )
 
+logger = logging.getLogger(__name__)
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 
 ALLOWED_FORMATS = [
+    "avif",
     "jpg",
     "jpeg",
     "png",
@@ -41,6 +47,25 @@ ALLOWED_FORMATS = [
 ALLOWED_RESOURCE_TYPES = [
     "image",
 ]
+
+MEDIA_ORDERING_FIELDS = frozenset(
+    {
+        "alt_text",
+        "-alt_text",
+        "bytes",
+        "-bytes",
+        "created_at",
+        "-created_at",
+        "format",
+        "-format",
+    }
+)
+
+
+class MediaPagination(PageNumberPagination):
+    page_size = 20
+    page_size_query_param = "page_size"
+    max_page_size = 100
 
 
 def get_active_publication(request):
@@ -78,8 +103,21 @@ def get_active_publication(request):
 
 def get_cloudinary_config():
     """
-    Retrieve and validate Cloudinary configuration.
+    Apply Django Cloudinary settings when provided and validate the config.
     """
+
+    configured_values = (
+        settings.CLOUDINARY_CLOUD_NAME,
+        settings.CLOUDINARY_API_KEY,
+        settings.CLOUDINARY_API_SECRET,
+    )
+
+    if all(configured_values):
+        cloudinary.config(
+            cloud_name=configured_values[0],
+            api_key=configured_values[1],
+            api_secret=configured_values[2],
+        )
 
     cloud = cloudinary.config()
 
@@ -100,6 +138,9 @@ def validate_cloudinary_url(url):
     Accept only HTTPS Cloudinary delivery URLs.
     """
 
+    if not isinstance(url, str):
+        return False
+
     try:
         parsed = urlsplit(url)
 
@@ -111,7 +152,7 @@ def validate_cloudinary_url(url):
             and parsed.port is None
         )
 
-    except ValueError:
+    except (TypeError, ValueError):
         return False
 
 
@@ -138,6 +179,11 @@ def validate_cloudinary_resource(resource, public_id):
 
     Never trust metadata supplied by the browser.
     """
+
+    if not isinstance(resource, dict):
+        raise serializers.ValidationError(
+            "Invalid Cloudinary asset metadata."
+        )
 
     if resource.get("public_id") != public_id:
         raise serializers.ValidationError(
@@ -172,22 +218,44 @@ def validate_cloudinary_resource(resource, public_id):
             "Image exceeds the allowed file size."
         )
 
-    image_format = resource.get(
+    raw_format = resource.get(
         "format",
         "",
-    ).lower()
+    )
+
+    if not isinstance(raw_format, str):
+        raise serializers.ValidationError(
+            "Unsupported image format."
+        )
+
+    image_format = raw_format.lower()
 
     if image_format not in ALLOWED_FORMATS:
         raise serializers.ValidationError(
             "Unsupported image format."
         )
 
+    width = resource.get("width")
+    height = resource.get("height")
+
+    if any(
+        dimension is not None
+        and (
+            not isinstance(dimension, int)
+            or isinstance(dimension, bool)
+        )
+        for dimension in (width, height)
+    ):
+        raise serializers.ValidationError(
+            "Invalid image dimensions."
+        )
+
     return {
         "secure_url": secure_url,
         "resource_type": "image",
         "format": image_format,
-        "width": resource.get("width"),
-        "height": resource.get("height"),
+        "width": width,
+        "height": height,
         "bytes": file_size,
     }
 
@@ -280,7 +348,8 @@ class CloudinarySignView(APIView):
         params_to_sign = {
             "timestamp": timestamp,
             "public_id": public_id,
-            "overwrite": False,
+            "folder": folder,
+            "overwrite": "false",
         }
 
         signature = cloudinary.utils.api_sign_request(
@@ -335,19 +404,33 @@ class MediaCollectionView(APIView):
             Media.objects
             .filter(tenant=publication)
             .select_related("uploaded_by")
-            .order_by("-created_at")
         )
 
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            media = media.filter(
+                Q(public_id__icontains=search)
+                | Q(alt_text__icontains=search)
+                | Q(format__icontains=search)
+            )
+
+        ordering = request.query_params.get("ordering") or "-created_at"
+        if ordering not in MEDIA_ORDERING_FIELDS:
+            raise serializers.ValidationError({
+                "ordering": "Invalid media ordering."
+            })
+
+        media = media.order_by(ordering, "-pk")
+        paginator = MediaPagination()
+        page = paginator.paginate_queryset(media, request, view=self)
+
         serializer = MediaSerializer(
-            media,
+            page,
             many=True,
             context={"request": request},
         )
 
-        return Response(
-            serializer.data,
-            status=status.HTTP_200_OK,
-        )
+        return paginator.get_paginated_response(serializer.data)
 
     def post(self, request):
         """
@@ -387,7 +470,7 @@ class MediaCollectionView(APIView):
                 type="upload",
             )
 
-        except cloudinary.exceptions.Error:
+        except cloudinary.exceptions.NotFound:
             return Response(
                 {
                     "detail": (
@@ -395,6 +478,16 @@ class MediaCollectionView(APIView):
                     )
                 },
                 status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        except cloudinary.exceptions.Error:
+            logger.exception(
+                "Cloudinary verification failed for media %s.",
+                public_id,
+            )
+            return Response(
+                {"detail": "Cloudinary is temporarily unavailable."},
+                status=status.HTTP_502_BAD_GATEWAY,
             )
 
         except RuntimeError:
@@ -419,26 +512,21 @@ class MediaCollectionView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        try:
-            with transaction.atomic():
-
-                media, created = Media.objects.get_or_create(
-                    tenant=publication,
-                    public_id=public_id,
-                    defaults={
-                        "uploaded_by": request.user,
-                        "secure_url": verified_metadata["secure_url"],
-                        "resource_type": verified_metadata["resource_type"],
-                        "format": verified_metadata["format"],
-                        "width": verified_metadata["width"],
-                        "height": verified_metadata["height"],
-                        "bytes": verified_metadata["bytes"],
-                        "alt_text": alt_text,
-                    },
-                )
-
-        except Exception:
-            raise
+        with transaction.atomic():
+            media, created = Media.objects.get_or_create(
+                tenant=publication,
+                public_id=public_id,
+                defaults={
+                    "uploaded_by": request.user,
+                    "secure_url": verified_metadata["secure_url"],
+                    "resource_type": verified_metadata["resource_type"],
+                    "format": verified_metadata["format"],
+                    "width": verified_metadata["width"],
+                    "height": verified_metadata["height"],
+                    "bytes": verified_metadata["bytes"],
+                    "alt_text": alt_text,
+                },
+            )
 
         response_serializer = MediaSerializer(
             media,
@@ -468,7 +556,7 @@ class MediaDetailView(APIView):
         """
         Delete media belonging to the active publication.
 
-        PostgreSQL deletion happens before Cloudinary cleanup.
+        Cloudinary cleanup happens before deleting the database record.
         """
 
         publication = get_active_publication(request)
@@ -487,24 +575,64 @@ class MediaDetailView(APIView):
 
         public_id = media.public_id
 
-        resource_type = (
-            media.resource_type or "image"
-        )
-
-        media.delete()
+        resource_type = media.resource_type or "image"
 
         try:
             get_cloudinary_config()
+        except RuntimeError:
+            logger.exception(
+                "Cloudinary is not configured while deleting media %s.",
+                public_id,
+            )
+            return Response(
+                {"detail": "Cloudinary is not configured."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
 
-            cloudinary.uploader.destroy(
+        try:
+            deletion_result = cloudinary.uploader.destroy(
                 public_id,
                 resource_type=resource_type,
                 type="upload",
                 invalidate=True,
             )
 
-        except Exception:
-            pass
+        except cloudinary.exceptions.Error:
+            logger.exception(
+                "Cloudinary cleanup failed for media %s.",
+                public_id,
+            )
+            return Response(
+                {
+                    "detail": (
+                        "The media asset could not be deleted. "
+                        "Please try again."
+                    )
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        if (
+            not isinstance(deletion_result, dict)
+            or deletion_result.get("result") not in {"ok", "not found"}
+        ):
+            logger.error(
+                "Cloudinary returned an unexpected delete result for %s: %r",
+                public_id,
+                deletion_result,
+            )
+            return Response(
+                {
+                    "detail": (
+                        "The media asset could not be deleted. "
+                        "Please try again."
+                    )
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        with transaction.atomic():
+            media.delete()
 
         return Response(
             status=status.HTTP_204_NO_CONTENT,

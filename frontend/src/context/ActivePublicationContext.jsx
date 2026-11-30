@@ -1,7 +1,5 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useState,
@@ -13,13 +11,13 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 
-import { useAuth } from "./AuthContext";
+import { useAuth } from "./AuthContextValue";
 import { publicationsApi } from "../api/publications";
 import { STORAGE_KEYS } from "../api/client";
+import { getPublicationsErrorMessage } from "../utils/publicationError";
+import { ActivePublicationContext } from "./ActivePublicationContextValue";
 
-const ActivePublicationContext = createContext(null);
-
-export const PUBLICATION_ROLES = {
+const PUBLICATION_ROLES = {
   OWNER: "Owner",
   EDITOR: "Editor",
   AUTHOR: "Author",
@@ -112,6 +110,41 @@ function isDraft(post) {
 function checkPermission(role, user, action, resource = null) {
   if (!role || !action) return false;
 
+  if (action === "post:edit") {
+    return (
+      checkPermission(role, user, "post:edit_any", resource) ||
+      checkPermission(role, user, "post:edit_own", resource)
+    );
+  }
+
+  if (action === "post:delete") {
+    return (
+      checkPermission(role, user, "post:delete_any", resource) ||
+      checkPermission(role, user, "post:delete_own", resource)
+    );
+  }
+
+  if (
+    action === "category:create" ||
+    action === "tag:create"
+  ) {
+    return checkPermission(
+      role,
+      user,
+      "taxonomy:manage",
+      resource
+    );
+  }
+
+  if (action === "post:archive") {
+    return checkPermission(
+      role,
+      user,
+      "post:edit_any",
+      resource
+    );
+  }
+
   const permissions = ROLE_PERMISSIONS[role];
 
   if (!permissions) return false;
@@ -132,10 +165,7 @@ function checkPermission(role, user, action, resource = null) {
       return (
         permissions.has(action) &&
         isPostAuthor(user, resource) &&
-        (
-          action !== "post:edit_own" ||
-          isDraft(resource)
-        )
+        isDraft(resource)
       );
     }
 
@@ -156,7 +186,7 @@ export function ActivePublicationProvider({ children }) {
   const isAuthLoading =
     auth.isLoading ?? auth.loading ?? false;
 
-  const [activePublicationSlug, setActivePublicationSlugState] =
+  const [storedActivePublicationSlug, setActivePublicationSlugState] =
     useState(() =>
       localStorage.getItem(
         STORAGE_KEYS.ACTIVE_PUBLICATION_SLUG
@@ -185,6 +215,36 @@ export function ActivePublicationProvider({ children }) {
     staleTime: 60 * 1000,
     retry: 1,
   });
+  const publicationsErrorForDisplay = useMemo(
+    () =>
+      publicationsError
+        ? {
+            message: getPublicationsErrorMessage(publicationsError),
+          }
+        : null,
+    [publicationsError]
+  );
+
+  const activePublicationSlug = useMemo(() => {
+    if (!isAuthenticated || isAuthLoading) return null;
+
+    const storedPublicationExists = publications.some(
+      (publication) =>
+        publication.slug === storedActivePublicationSlug
+    );
+
+    if (storedPublicationExists || isPublicationsLoading) {
+      return storedActivePublicationSlug;
+    }
+
+    return publications[0]?.slug ?? null;
+  }, [
+    isAuthenticated,
+    isAuthLoading,
+    isPublicationsLoading,
+    publications,
+    storedActivePublicationSlug,
+  ]);
 
   const activePublication = useMemo(() => {
     return (
@@ -252,53 +312,24 @@ export function ActivePublicationProvider({ children }) {
   );
 
   useEffect(() => {
-    if (!isAuthenticated || isAuthLoading) return;
+    if (isAuthLoading) return;
 
-    if (isPublicationsLoading) return;
-
-    if (publications.length === 0) {
+    if (!isAuthenticated || !activePublicationSlug) {
       localStorage.removeItem(
         STORAGE_KEYS.ACTIVE_PUBLICATION_SLUG
       );
-
-      setActivePublicationSlugState(null);
       return;
     }
 
-    const storedPublicationExists = publications.some(
-      (publication) =>
-        publication.slug === activePublicationSlug
+    localStorage.setItem(
+      STORAGE_KEYS.ACTIVE_PUBLICATION_SLUG,
+      activePublicationSlug
     );
-
-    if (!storedPublicationExists) {
-      const firstPublication = publications[0];
-
-      localStorage.setItem(
-        STORAGE_KEYS.ACTIVE_PUBLICATION_SLUG,
-        firstPublication.slug
-      );
-
-      setActivePublicationSlugState(
-        firstPublication.slug
-      );
-    }
   }, [
-    publications,
     activePublicationSlug,
     isAuthenticated,
     isAuthLoading,
-    isPublicationsLoading,
   ]);
-
-  useEffect(() => {
-    if (isAuthLoading || isAuthenticated) return;
-
-    localStorage.removeItem(
-      STORAGE_KEYS.ACTIVE_PUBLICATION_SLUG
-    );
-
-    setActivePublicationSlugState(null);
-  }, [isAuthenticated, isAuthLoading]);
 
   const createPublicationMutation = useMutation({
     mutationFn: publicationsApi.create,
@@ -341,11 +372,12 @@ export function ActivePublicationProvider({ children }) {
     },
   });
 
+  const { mutateAsync: mutateCreatePublication } =
+    createPublicationMutation;
+
   const createPublication = useCallback(
-    async (payload) => {
-      return createPublicationMutation.mutateAsync(payload);
-    },
-    [createPublicationMutation.mutateAsync]
+    (payload) => mutateCreatePublication(payload),
+    [mutateCreatePublication]
   );
 
   const can = useCallback(
@@ -390,7 +422,7 @@ export function ActivePublicationProvider({ children }) {
         isAuthLoading || isPublicationsLoading,
       isFetching: isPublicationsFetching,
       isError,
-      error: publicationsError,
+      error: publicationsErrorForDisplay,
       createError: createPublicationMutation.error,
 
       refreshPublications,
@@ -411,7 +443,7 @@ export function ActivePublicationProvider({ children }) {
       isPublicationsLoading,
       isPublicationsFetching,
       isError,
-      publicationsError,
+      publicationsErrorForDisplay,
       refreshPublications,
       refetchPublications,
     ]
@@ -423,17 +455,3 @@ export function ActivePublicationProvider({ children }) {
     </ActivePublicationContext.Provider>
   );
 }
-
-export function useActivePublication() {
-  const context = useContext(ActivePublicationContext);
-
-  if (!context) {
-    throw new Error(
-      "useActivePublication must be used within an ActivePublicationProvider."
-    );
-  }
-
-  return context;
-}
-
-export default ActivePublicationContext;

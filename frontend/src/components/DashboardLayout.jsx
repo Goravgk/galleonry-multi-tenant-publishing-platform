@@ -6,9 +6,7 @@ import {
   AlertCircle,
   Building2,
   FileText,
-  LoaderCircle,
   Palette,
-  PenSquare,
   Plus,
   RefreshCw,
   Users,
@@ -17,16 +15,15 @@ import {
   Menu,
 } from 'lucide-react';
 
-import { useActivePublication } from '../context/ActivePublicationContext';
-
-import { Navbar } from './Navbar';
+import { useActivePublication } from '../context/ActivePublicationContextValue';
+import { getPublicationsErrorMessage } from '../utils/publicationError';
 
 import {
   CreatePublicationModal,
   WorkspaceSwitcher,
 } from './WorkspaceSwitcher';
 
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/AuthContextValue';
 
 export function DashboardLayout() {
   const {
@@ -36,7 +33,7 @@ export function DashboardLayout() {
     isLoading,
     isError,
     error,
-    refreshPublications,
+    refetchPublications,
     createPublication,
     isCreatingPublication,
   } = useActivePublication();
@@ -75,12 +72,6 @@ export function DashboardLayout() {
       icon: Building2,
       end: true,
       visible: true,
-    },
-    {
-      label: 'New Post',
-      to: '/dashboard/posts/new',
-      icon: PenSquare,
-      visible: can?.('post:create') === true,
     },
     {
       label: 'Posts',
@@ -202,7 +193,7 @@ export function DashboardLayout() {
               user?.name ||
               user?.fullName ||
               user?.displayName ||
-              user?.email?.split('@') ||
+              user?.email?.split('@')[0] ||
               'Account User'}
           </span>
 
@@ -295,13 +286,13 @@ export function DashboardLayout() {
           </h1>
 
           <p className="mt-2 text-sm leading-6 text-ink-stone">
-            {error?.message ||
+            {getPublicationsErrorMessage(error) ||
               "We couldn't retrieve your publication information. Please try again."}
           </p>
 
           <button
             type="button"
-            onClick={() => refreshPublications?.()}
+            onClick={() => refetchPublications?.()}
             className="mt-6 inline-flex items-center gap-2 rounded-nav bg-ink-charcoal px-4 py-2.5 text-sm font-medium text-white transition hover:bg-ink-primary"
           >
             <RefreshCw size={15} />
@@ -316,7 +307,7 @@ export function DashboardLayout() {
 
 
   return (
-    <div className="min-h-screen bg-canvas text-ink-charcoal">
+    <div className="h-screen min-w-0 overflow-hidden bg-canvas text-ink-charcoal">
 
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 border-r border-border-stone lg:flex lg:flex-col">
         {sidebarContent}
@@ -339,40 +330,21 @@ export function DashboardLayout() {
         </div>
       )}
 
-      <div className="flex min-h-screen min-w-0 flex-col lg:pl-60">
+      <button
+        type="button"
+        onClick={() => setIsMobileSidebarOpen(true)}
+        className="fixed left-3 top-3 z-20 rounded-nav border border-border-stone bg-canvas p-2 text-ink-charcoal shadow-sm transition hover:bg-nav-active lg:hidden"
+        aria-label="Open navigation menu"
+        aria-expanded={isMobileSidebarOpen}
+      >
+        <Menu size={19} strokeWidth={1.5} />
+      </button>
 
-        <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border-stone bg-canvas px-4 sm:px-6 lg:px-8">
-
-          <div className="flex items-center gap-3">
-
-            <button
-              type="button"
-              onClick={() => setIsMobileSidebarOpen(true)}
-              className="rounded-nav p-1.5 text-ink-charcoal transition hover:bg-nav-active lg:hidden"
-              aria-label="Open navigation menu"
-            >
-              <Menu size={19} strokeWidth={1.5} />
-            </button>
-
-            <h1 className="text-sm font-medium text-ink-charcoal">
-              Dashboard
-            </h1>
-
-          </div>
-
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="rounded-nav border border-border-stone bg-canvas px-3 py-2 text-[13px] font-medium text-ink-charcoal transition hover:border-ink-charcoal"
-          >
-            New Publication
-          </button>
-
-        </header>
+      <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden lg:pl-60">
 
         <main
           id="main-content"
-          className="flex flex-1 flex-col"
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain"
         >
 
           {publications.length === 0 ? (
@@ -380,7 +352,7 @@ export function DashboardLayout() {
               onCreateClick={openCreateModal}
             />
           ) : activePublication ? (
-            <div className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+            <div className="mx-auto min-h-full w-full max-w-6xl flex-1 px-4 pt-14 pb-6 sm:px-6 sm:pt-14 sm:pb-6 lg:px-8 lg:py-6">
               <Outlet />
             </div>
           ) : (
@@ -403,32 +375,6 @@ export function DashboardLayout() {
           )}
 
         </main>
-
-        <footer className="border-t border-border-stone bg-canvas px-4 py-4 sm:px-6 lg:px-8">
-
-          <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 text-xs text-ink-muted sm:flex-row">
-
-            <p>
-              © {new Date().getFullYear()} Galleonry. All rights reserved.
-            </p>
-
-            {activePublication && (
-              <p className="flex items-center gap-2">
-
-                <Building2 size={14} />
-
-                <span className="max-w-48 truncate">
-                  {activePublication.name ||
-                    activePublication.title ||
-                    activePublication.slug}
-                </span>
-
-              </p>
-            )}
-
-          </div>
-
-        </footer>
 
       </div>
 

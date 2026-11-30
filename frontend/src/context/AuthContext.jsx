@@ -1,8 +1,6 @@
 
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -13,25 +11,78 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import authApi from "../api/auth";
 import { STORAGE_KEYS } from "../api/client";
+import { AuthContext } from "./AuthContextValue";
 
-const AuthContext = createContext(null);
+function isAccessTokenValid(token) {
+  if (typeof token !== "string") return false;
+
+  try {
+    const encodedPayload = token.split(".")[1];
+    if (!encodedPayload) return false;
+
+    const base64 = encodedPayload
+      .replace(/-/g, "+")
+      .replace(/_/g, "/")
+      .padEnd(Math.ceil(encodedPayload.length / 4) * 4, "=");
+    const binaryPayload = atob(base64);
+    const payloadBytes = Uint8Array.from(
+      binaryPayload,
+      (character) => character.charCodeAt(0)
+    );
+    const payload = JSON.parse(
+      new TextDecoder().decode(payloadBytes)
+    );
+
+    return (
+      Number.isFinite(payload.exp) &&
+      payload.exp * 1000 > Date.now()
+    );
+  } catch {
+    return false;
+  }
+}
+
+function readInitialAuthState() {
+  const storedAccess = localStorage.getItem(
+    STORAGE_KEYS.ACCESS_TOKEN
+  );
+  const storedRefresh = localStorage.getItem(
+    STORAGE_KEYS.REFRESH_TOKEN
+  );
+  const hasAnyToken = Boolean(storedAccess || storedRefresh);
+  const hasCompleteSession = Boolean(storedAccess && storedRefresh);
+  const accessIsValid =
+    hasCompleteSession && isAccessTokenValid(storedAccess);
+  const cachedUser = hasCompleteSession
+    ? authApi.getCachedUserProfile()
+    : null;
+
+  return {
+    user: cachedUser,
+    accessToken: accessIsValid ? storedAccess : null,
+    refreshToken: hasCompleteSession ? storedRefresh : null,
+    isLoading:
+      hasAnyToken &&
+      (!hasCompleteSession || !accessIsValid || !cachedUser),
+  };
+}
 
 export function AuthProvider({ children }) {
   const queryClient = useQueryClient();
 
   const authVersionRef = useRef(0);
 
-  const [user, setUser] = useState(null);
-
-  const [accessToken, setAccessToken] = useState(() =>
-    localStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN)
+  const [initialAuthState] = useState(readInitialAuthState);
+  const [user, setUser] = useState(initialAuthState.user);
+  const [accessToken, setAccessToken] = useState(
+    initialAuthState.accessToken
   );
-
-  const [refreshToken, setRefreshToken] = useState(() =>
-    localStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN)
+  const [refreshToken, setRefreshToken] = useState(
+    initialAuthState.refreshToken
   );
-
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(
+    initialAuthState.isLoading
+  );
 
   const syncTokens = useCallback(() => {
     setAccessToken(
@@ -44,6 +95,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const clearAuthState = useCallback(() => {
+    authApi.clearCachedUserProfile();
     setUser(null);
     setAccessToken(null);
     setRefreshToken(null);
@@ -69,30 +121,88 @@ export function AuthProvider({ children }) {
     };
   }, [handleLogout]);
 
+  const refreshProfileInBackground = useCallback(
+    async (version) => {
+      try {
+        const currentUser = await authApi.getMe();
+
+        if (version !== authVersionRef.current) return;
+
+        authApi.cacheUserProfile(currentUser);
+        setUser(currentUser);
+        syncTokens();
+      } catch (error) {
+        if (version !== authVersionRef.current) return;
+
+        if (
+          error.response?.status === 401 ||
+          !authApi.hasStoredTokens()
+        ) {
+          authApi.clearLocalSession();
+          return;
+        }
+
+        console.error(
+          "Could not refresh the cached user profile.",
+          error
+        );
+      }
+    },
+    [syncTokens]
+  );
+
   useEffect(() => {
     let cancelled = false;
 
     const version = authVersionRef.current;
 
     async function hydrateAuth() {
-      const storedAccess = localStorage.getItem(
-        STORAGE_KEYS.ACCESS_TOKEN
-      );
-
-      const storedRefresh = localStorage.getItem(
-        STORAGE_KEYS.REFRESH_TOKEN
-      );
+      const storedAccess = authApi.getAccessToken();
+      const storedRefresh = authApi.getRefreshToken();
+      const hasAnyToken = Boolean(storedAccess || storedRefresh);
 
       if (!storedAccess || !storedRefresh) {
-        if (!cancelled) {
+        if (hasAnyToken) {
+          authApi.clearLocalSession();
+        } else {
           clearAuthState();
-          setIsLoading(false);
         }
+        setIsLoading(false);
+        return;
+      }
 
+      const cachedUser = authApi.getCachedUserProfile();
+      const accessIsValid = isAccessTokenValid(storedAccess);
+
+      if (accessIsValid && cachedUser) {
+        setUser(cachedUser);
+        syncTokens();
+        setIsLoading(false);
+        void refreshProfileInBackground(version);
         return;
       }
 
       try {
+        if (!accessIsValid) {
+          await authApi.refreshAccessToken();
+        }
+
+        if (
+          cancelled ||
+          version !== authVersionRef.current
+        ) {
+          return;
+        }
+
+        syncTokens();
+
+        if (cachedUser) {
+          setUser(cachedUser);
+          setIsLoading(false);
+          void refreshProfileInBackground(version);
+          return;
+        }
+
         const currentUser = await authApi.getMe();
 
         if (
@@ -102,8 +212,8 @@ export function AuthProvider({ children }) {
           return;
         }
 
+        authApi.cacheUserProfile(currentUser);
         setUser(currentUser);
-        syncTokens();
       } catch (error) {
         if (
           cancelled ||
@@ -116,9 +226,21 @@ export function AuthProvider({ children }) {
           error.response?.status === 401 ||
           !authApi.hasStoredTokens()
         ) {
-          authApi.logout();
+          authApi.clearLocalSession();
+        } else if (cachedUser) {
+          setUser(cachedUser);
+          setIsLoading(false);
+          console.error(
+            "Could not restore the authenticated session.",
+            error
+          );
         } else {
           clearAuthState();
+          setIsLoading(false);
+          console.error(
+            "Could not load the authenticated user.",
+            error
+          );
         }
       } finally {
         if (
@@ -135,14 +257,14 @@ export function AuthProvider({ children }) {
     return () => {
       cancelled = true;
     };
-  }, [clearAuthState, syncTokens]);
+  }, [clearAuthState, refreshProfileInBackground, syncTokens]);
 
   const login = useCallback(
     async (credentials) => {
       await queryClient.cancelQueries();
       queryClient.clear();
 
-      const version = authVersionRef.current;
+      const version = ++authVersionRef.current;
 
       try {
         await authApi.login(credentials);
@@ -163,6 +285,7 @@ export function AuthProvider({ children }) {
           );
         }
 
+        authApi.cacheUserProfile(currentUser);
         setUser(currentUser);
         syncTokens();
 
@@ -170,7 +293,7 @@ export function AuthProvider({ children }) {
       } catch (error) {
         if (version === authVersionRef.current) {
           if (authApi.hasStoredTokens()) {
-            authApi.logout();
+            authApi.clearLocalSession();
           }
 
           clearAuthState();
@@ -186,9 +309,7 @@ export function AuthProvider({ children }) {
     return authApi.register(payload);
   }, []);
 
-  const logout = useCallback(() => {
-    authApi.logout();
-  }, []);
+  const logout = useCallback(async () => authApi.logout(), []);
 
   const refreshUser = useCallback(async () => {
     const version = authVersionRef.current;
@@ -200,6 +321,7 @@ export function AuthProvider({ children }) {
         return null;
       }
 
+      authApi.cacheUserProfile(currentUser);
       setUser(currentUser);
       syncTokens();
 
@@ -248,17 +370,3 @@ export function AuthProvider({ children }) {
     </AuthContext.Provider>
   );
 }
-
-export function useAuth() {
-  const context = useContext(AuthContext);
-
-  if (!context) {
-    throw new Error(
-      "useAuth must be used within an AuthProvider."
-    );
-  }
-
-  return context;
-}
-
-export default AuthContext;
