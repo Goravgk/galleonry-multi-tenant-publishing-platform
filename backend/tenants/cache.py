@@ -24,6 +24,65 @@ def _version_key(tenant_id: uuid.UUID | str) -> str:
     return f"{VERSION_KEY_PREFIX}{_normalize_tenant_id(tenant_id)}"
 
 
+def _publication_slug_version_key(slug: str) -> str:
+    if not isinstance(slug, str) or not slug.strip():
+        raise ValueError("Invalid publication slug.")
+
+    return f"pub:{slug.strip().lower()}:version"
+
+
+def get_publication_slug_cache_version(slug: str) -> int:
+    """Get or initialize the public cache version keyed by publication slug."""
+
+    key = _publication_slug_version_key(slug)
+    version = cache.get(key)
+
+    if version is None:
+        if cache.add(key, DEFAULT_VERSION, timeout=VERSION_TIMEOUT):
+            return DEFAULT_VERSION
+
+        version = cache.get(key, DEFAULT_VERSION)
+
+    try:
+        version = int(version)
+        if version < DEFAULT_VERSION:
+            raise ValueError("Cache version must be positive.")
+        return version
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError(
+            "Publication cache version is corrupted."
+        ) from exc
+
+
+def bump_publication_slug_cache_version(slug: str) -> int:
+    """Increment a publication's public cache version by slug."""
+
+    key = _publication_slug_version_key(slug)
+
+    try:
+        return cache.incr(key)
+    except ValueError:
+        if cache.add(key, DEFAULT_VERSION + 1, timeout=VERSION_TIMEOUT):
+            return DEFAULT_VERSION + 1
+        return cache.incr(key)
+
+
+def bump_publication_slug_cache_on_commit(
+    slug: str,
+    *,
+    using: str | None = None,
+) -> None:
+    """Invalidate slug-keyed public caches after a successful transaction."""
+
+    key = _publication_slug_version_key(slug)
+    normalized_slug = key[len("pub:") : -len(":version")]
+
+    transaction.on_commit(
+        lambda: bump_publication_slug_cache_version(normalized_slug),
+        using=using,
+    )
+
+
 def get_publication_cache_version(tenant_id: uuid.UUID | str) -> int:
     """Get or initialize the publication cache version."""
 

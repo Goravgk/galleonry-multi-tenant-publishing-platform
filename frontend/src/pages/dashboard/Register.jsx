@@ -167,7 +167,7 @@ export function Register() {
       setLoading(false);
     }
   };  return (
-    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-white text-[#141413] antialiased">
+    <div className="h-dvh min-h-dvh overflow-y-auto grid grid-cols-1 lg:grid-cols-12 bg-white text-[#141413] antialiased">
 
       <aside className="lg:col-span-6 bg-[#F7F7F5] border-b border-[#E5E5E3] lg:border-b-0 lg:border-r lg:border-[#E5E5E3] p-6 lg:p-16 flex flex-col justify-center">
 
@@ -188,10 +188,7 @@ export function Register() {
           </Link>
 
           <p className="font-['Inter'] text-sm lg:text-base leading-6 text-[#57534E] max-w-prose">
-            Create independent publications, assign clear editorial
-            roles across Authors and Editors, and manage every draft
-            from pitch to public edition. Built for multi-tenant
-            newsrooms managing writing and review workflows in one place.
+            Create independent publications, assign clear editorial roles across Authors and Editors, and manage every draft from pitch to public edition. Built for multi-tenant newsrooms running writing and review workflows from first draft to final issue.
           </p>
 
         </div>

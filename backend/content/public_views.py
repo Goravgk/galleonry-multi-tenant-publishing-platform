@@ -26,6 +26,7 @@ Security & Isolation:
 
 from __future__ import annotations
 
+from django.conf import settings
 from django.contrib.postgres.search import (
     SearchQuery,
     SearchRank,
@@ -35,12 +36,16 @@ from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Count, Q, QuerySet
 from django.utils import timezone
+from django.utils.decorators import method_decorator
 
 from rest_framework import generics, status
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.settings import api_settings
 from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.throttling import SimpleRateThrottle
+
 from rest_framework.views import APIView
 
 from content.models import (
@@ -58,9 +63,13 @@ from content.public_serializers import (
     PublicReportCreateSerializer,
     PublicTagSerializer,
 )
-from tenants.cache import build_publication_cache_key
+from tenants.cache import (
+    build_publication_cache_key,
+    get_publication_slug_cache_version,
+)
 from tenants.context import (
     PublicPublicationMixin,
+    public_tenant_context,
 )
 from tenants.models import Publication
 
@@ -68,10 +77,7 @@ from tenants.models import Publication
 
 PUBLIC_CACHE_TTL = 300
 
-PUBLIC_POST_CACHE_PREFIX = "public_posts"
 PUBLIC_POST_DETAIL_CACHE_PREFIX = "public_post_detail"
-PUBLIC_PUBLICATION_CACHE_PREFIX = "public_publication"
-PUBLIC_TAXONOMY_CACHE_PREFIX = "public_taxonomies"
 
 
 
@@ -85,25 +91,32 @@ class PublicPostPagination(PageNumberPagination):
     max_page_size = 50
 
 
-class PublicReportThrottle(ScopedRateThrottle):
-    """
-    Rate limit unauthenticated public abuse reports.
+class DynamicSimpleRateThrottle(SimpleRateThrottle):
+    def get_rate(self):
+        self.THROTTLE_RATES = api_settings.DEFAULT_THROTTLE_RATES
+        return super().get_rate()
 
-    Configure in settings.py:
-
-        REST_FRAMEWORK = {
-            "DEFAULT_THROTTLE_RATES": {
-                "public_report": "10/hour",
-            },
+    def get_cache_key(self, request, view):
+        ident = self.get_ident(request)
+        if not ident:
+            return None
+        return self.cache_format % {
+            "scope": self.scope,
+            "ident": ident,
         }
-    """
 
+
+class PublicReportThrottle(DynamicSimpleRateThrottle):
     scope = "public_report"
 
 
-class PublicContentMixin(PublicPublicationMixin):
+class PublicReadThrottle(DynamicSimpleRateThrottle):
+    scope = "public_read"
+
+class PublicContentMixin:
     authentication_classes = []
     permission_classes = [AllowAny]
+    throttle_classes = [PublicReadThrottle]
 
     def get_published_posts_queryset(
         self,
@@ -164,6 +177,7 @@ def get_current_cache_minute() -> str:
     return timezone.now().strftime("%Y%m%d%H%M")
 
 
+@method_decorator(transaction.non_atomic_requests, name="dispatch")
 class PublicPublicationDetailView(
     PublicContentMixin,
     APIView,
@@ -185,9 +199,12 @@ class PublicPublicationDetailView(
         slug: str,
     ) -> Response:
 
-        cache_key = get_publication_cache_key(
-            self.publication,
-            PUBLIC_PUBLICATION_CACHE_PREFIX,
+        normalized_slug = (slug or "").strip().lower()
+        version = get_publication_slug_cache_version(
+            normalized_slug
+        )
+        cache_key = (
+            f"pub:{normalized_slug}:v{version}:publication"
         )
 
         cached_data = cache.get(cache_key)
@@ -198,11 +215,9 @@ class PublicPublicationDetailView(
                 status=status.HTTP_200_OK,
             )
 
-        serializer = PublicPublicationSerializer(
-            self.publication,
-        )
-
-        data = serializer.data
+        with public_tenant_context(normalized_slug) as publication:
+            serializer = PublicPublicationSerializer(publication)
+            data = serializer.data
 
         cache.set(
             cache_key,
@@ -217,6 +232,7 @@ class PublicPublicationDetailView(
 
 
 
+@method_decorator(transaction.non_atomic_requests, name="dispatch")
 class PublicPostListView(
     PublicContentMixin,
     generics.ListAPIView,
@@ -336,60 +352,54 @@ class PublicPostListView(
         **kwargs,
     ) -> Response:
         """
-        Cache paginated public post responses.
-
-        Cache key includes:
-        - Publication version
-        - Current minute
-        - Page
-        - Page size
-        - Category
-        - Tag
-        - Search query
+        Read non-search public pages from the slug-versioned cache first.
         """
 
-        cache_params = {
-            "minute": get_current_cache_minute(),
-            "page": request.query_params.get(
-                "page",
-                "1",
-            ),
-            "page_size": request.query_params.get(
-                "page_size",
-                str(self.pagination_class.page_size),
-            ),
-            "category": (
+        normalized_slug = (kwargs.get("slug") or "").strip().lower()
+        search_text = (
+            request.query_params.get("q") or ""
+        ).strip()
+        cache_key = None
+
+        if not search_text:
+            paginator = self.pagination_class()
+            page_size = paginator.get_page_size(request)
+            if page_size is None:
+                page_size = paginator.page_size
+
+            page = (
+                request.query_params.get("page") or "1"
+            ).strip()
+            category = (
                 request.query_params.get("category") or ""
-            ).strip().lower(),
-            "tag": (
+            ).strip().lower()
+            tag = (
                 request.query_params.get("tag") or ""
-            ).strip().lower(),
-            "q": (
-                request.query_params.get("q") or ""
-            ).strip(),
-        }
-
-        cache_key = get_publication_cache_key(
-            self.publication,
-            PUBLIC_POST_CACHE_PREFIX,
-            params=cache_params,
-        )
-
-        cached_data = cache.get(cache_key)
-
-        if cached_data is not None:
-            return Response(
-                cached_data,
-                status=status.HTTP_200_OK,
+            ).strip().lower()
+            version = get_publication_slug_cache_version(
+                normalized_slug
+            )
+            cache_key = (
+                f"pub:{normalized_slug}:v{version}:posts:"
+                f"p{page}:ps{page_size}:cat{category}:tag{tag}"
             )
 
-        response = super().list(
-            request,
-            *args,
-            **kwargs,
-        )
+            cached_data = cache.get(cache_key)
+            if cached_data is not None:
+                return Response(
+                    cached_data,
+                    status=status.HTTP_200_OK,
+                )
 
-        if response.status_code == status.HTTP_200_OK:
+        with public_tenant_context(normalized_slug) as publication:
+            self.publication = publication
+            response = super().list(
+                request,
+                *args,
+                **kwargs,
+            )
+
+        if cache_key and response.status_code == status.HTTP_200_OK:
             cache.set(
                 cache_key,
                 response.data,
@@ -401,6 +411,7 @@ class PublicPostListView(
 
 
 class PublicPostDetailView(
+    PublicPublicationMixin,
     PublicContentMixin,
     APIView,
 ):
@@ -532,6 +543,7 @@ def _get_public_taxonomy_queryset(
 
 
 
+@method_decorator(transaction.non_atomic_requests, name="dispatch")
 class PublicTaxonomiesView(
     PublicContentMixin,
     APIView,
@@ -552,16 +564,13 @@ class PublicTaxonomiesView(
         slug: str,
     ) -> Response:
 
-        now = timezone.now()
-
-        cache_params = {
-            "minute": now.strftime("%Y%m%d%H%M"),
-        }
-
-        cache_key = get_publication_cache_key(
-            self.publication,
-            PUBLIC_TAXONOMY_CACHE_PREFIX,
-            params=cache_params,
+        normalized_slug = (slug or "").strip().lower()
+        version = get_publication_slug_cache_version(
+            normalized_slug
+        )
+        minute = get_current_cache_minute()
+        cache_key = (
+            f"pub:{normalized_slug}:v{version}:taxonomies:m{minute}"
         )
 
         cached_data = cache.get(cache_key)
@@ -572,38 +581,38 @@ class PublicTaxonomiesView(
                 status=status.HTTP_200_OK,
             )
 
-        category_relation = _get_post_relation_name(
-            "category",
-        )
+        now = timezone.now()
 
-        tag_relation = _get_post_relation_name(
-            "tags",
-        )
+        with public_tenant_context(normalized_slug) as publication:
+            category_relation = _get_post_relation_name(
+                "category",
+            )
+            tag_relation = _get_post_relation_name(
+                "tags",
+            )
+            categories = _get_public_taxonomy_queryset(
+                Category,
+                publication,
+                category_relation,
+                now,
+            )
+            tags = _get_public_taxonomy_queryset(
+                Tag,
+                publication,
+                tag_relation,
+                now,
+            )
 
-        categories = _get_public_taxonomy_queryset(
-            Category,
-            self.publication,
-            category_relation,
-            now,
-        )
-
-        tags = _get_public_taxonomy_queryset(
-            Tag,
-            self.publication,
-            tag_relation,
-            now,
-        )
-
-        data = {
-            "categories": PublicCategorySerializer(
-                categories,
-                many=True,
-            ).data,
-            "tags": PublicTagSerializer(
-                tags,
-                many=True,
-            ).data,
-        }
+            data = {
+                "categories": PublicCategorySerializer(
+                    categories,
+                    many=True,
+                ).data,
+                "tags": PublicTagSerializer(
+                    tags,
+                    many=True,
+                ).data,
+            }
 
         cache.set(
             cache_key,
@@ -618,33 +627,20 @@ class PublicTaxonomiesView(
 
 
 def _extract_client_ip(request) -> str:
-    """
-    Extract the client IP address.
+    """Return the client IP selected by the configured trusted proxy count."""
+    num_proxies = settings.REST_FRAMEWORK.get("NUM_PROXIES", 1)
+    xff = request.META.get("HTTP_X_FORWARDED_FOR", "")
 
-    X-Forwarded-For is used when the application is behind a
-    trusted reverse proxy configured to overwrite that header.
+    if xff and num_proxies > 0:
+        ips = [ip.strip() for ip in xff.split(",")]
+        return ips[-num_proxies] if len(ips) >= num_proxies else ips[0]
 
-    Otherwise REMOTE_ADDR is used.
-
-    Do not trust arbitrary client-supplied forwarded headers.
-    """
-
-    forwarded_for = request.META.get(
-        "HTTP_X_FORWARDED_FOR",
-        "",
-    )
-
-    if forwarded_for:
-        return forwarded_for.split(",", 1)[0].strip()
-
-    return request.META.get(
-        "REMOTE_ADDR",
-        "",
-    ).strip()
+    return (request.META.get("REMOTE_ADDR") or "").strip()
 
 
 
 class PublicPostReportView(
+    PublicPublicationMixin,
     PublicContentMixin,
     APIView,
 ):

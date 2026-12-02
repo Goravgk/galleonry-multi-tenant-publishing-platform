@@ -20,7 +20,7 @@ const DEFAULT_HEADERS = {
   Accept: "application/json",
 };
 
-const REQUEST_TIMEOUT = 30000;
+const REQUEST_TIMEOUT = 60000;
 
 export const publicApi = axios.create({
   baseURL: `${API_BASE_URL}/public`,

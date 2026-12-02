@@ -152,6 +152,7 @@ REST_FRAMEWORK = {
     ),
 
     "DEFAULT_THROTTLE_RATES": {
+        "public_read": "120/minute",
         "register": "5/hour",
         "login": "10/minute",
         "token_refresh": "30/minute",
@@ -160,7 +161,10 @@ REST_FRAMEWORK = {
         "public_report": "10/hour",
 
     },
+    "NUM_PROXIES": int(os.getenv("NUM_PROXIES", "1")),
 }
+
+NUM_PROXIES = REST_FRAMEWORK["NUM_PROXIES"]
 
 
 SIMPLE_JWT = {

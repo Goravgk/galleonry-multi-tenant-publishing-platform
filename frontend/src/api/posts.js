@@ -7,6 +7,7 @@ import {
 
 const CONTENT_ENDPOINT = "/content";
 const POSTS_ENDPOINT = `${CONTENT_ENDPOINT}/posts/`;
+const POST_STATS_ENDPOINT = `${POSTS_ENDPOINT}stats/`;
 const CATEGORIES_ENDPOINT = `${CONTENT_ENDPOINT}/categories/`;
 const TAGS_ENDPOINT = `${CONTENT_ENDPOINT}/tags/`;
 
@@ -34,6 +35,11 @@ export const listPosts = async (params = {}) => {
   });
 
   return assertListResponse(getData(response), "posts");
+};
+
+export const getPostStats = async () => {
+  const response = await dashboardApi.get(POST_STATS_ENDPOINT);
+  return getData(response);
 };
 
 export const getPost = async (id) => {
@@ -148,6 +154,7 @@ export const createTag = async (name) => {
 
 export const postsApi = {
   listPosts,
+  getPostStats,
   getPost,
   createPost,
   updatePost,

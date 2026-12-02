@@ -6,7 +6,7 @@ import {
   useState,
 } from "react";
 
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 
 import {
   useMutation,
@@ -247,9 +247,7 @@ export default function ThemeSettings() {
       window.removeEventListener("keydown", handleKeyDown);
   }, [isPreviewOpen]);
 
-  useEffect(() => {
-    if (!publication) return;
-
+  if (publication && hydratedPublication !== publication) {
     setName(publication.name || "");
 
     setDescription(
@@ -296,7 +294,7 @@ export default function ThemeSettings() {
         DEFAULT_THEME.header_style,
     });
     setHydratedPublication(publication);
-  }, [publication]);
+  }
 
   useEffect(
     () => () => {
@@ -955,30 +953,46 @@ export default function ThemeSettings() {
 
                     
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
 
                       <div className="flex flex-col gap-2">
                         <label className="text-sm font-medium text-[#141413]">
                           Primary Masthead Ink
                         </label>
 
-                        <input
-                          type="color"
-                          value={
-                            /^#[0-9A-Fa-f]{6}$/.test(theme.primary_color)
-                              ? theme.primary_color
-                              : DEFAULT_THEME.primary_color
-                          }
-                          disabled={!canUpdateTheme}
-                          onChange={(event) => {
-                            setTheme((prev) => ({
-                              ...prev,
-                              primary_color: event.target.value,
-                            }));
-                            setSaveSuccess("");
-                          }}
-                          className="w-full h-11 rounded border border-[#E5E5E3] p-1 bg-white disabled:opacity-50"
-                        />
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            value={
+                              /^#[0-9A-Fa-f]{6}$/.test(theme.primary_color)
+                                ? theme.primary_color
+                                : DEFAULT_THEME.primary_color
+                            }
+                            disabled={!canUpdateTheme}
+                            onChange={(event) => {
+                              setTheme((prev) => ({
+                                ...prev,
+                                primary_color: event.target.value,
+                              }));
+                              setSaveSuccess("");
+                            }}
+                            className="w-12 h-11 rounded border border-[#E5E5E3] p-1 bg-white disabled:opacity-50 shrink-0"
+                          />
+                          <input
+                            type="text"
+                            value={theme.primary_color}
+                            disabled={!canUpdateTheme}
+                            maxLength={7}
+                            onChange={(event) => {
+                              setTheme((prev) => ({
+                                ...prev,
+                                primary_color: event.target.value,
+                              }));
+                              setSaveSuccess("");
+                            }}
+                            className="w-full px-3 py-2.5 rounded border border-[#E5E5E3] font-mono text-sm uppercase outline-none focus:border-[#141413] disabled:bg-[#F7F7F5]"
+                          />
+                        </div>
                       </div>
 
                       <div className="flex flex-col gap-2">
@@ -1351,9 +1365,12 @@ export default function ThemeSettings() {
                 >
                   Live Public Blog Preview
                 </h2>
-                <p className="truncate font-mono text-xs text-[#6E6D68]">
+                <Link
+                  to={`/blog/${encodeURIComponent(slug)}`}
+                  className="truncate font-mono text-xs text-[#6E6D68] underline-offset-2 hover:text-[#141413] hover:underline"
+                >
                   /blog/{slug}
-                </p>
+                </Link>
               </div>
 
               <div className="flex shrink-0 items-center gap-2">

@@ -148,6 +148,33 @@ def tenant_setup(db):
 @pytest.mark.django_db
 class TestPostsAPI:
 
+    def test_create_post_accepts_editor_payload_contract(
+        self, api_client, tenant_setup
+    ):
+        publication = tenant_setup["pub_a"]
+        api_client.force_authenticate(user=tenant_setup["editor_a"])
+
+        response = api_client.post(
+            POSTS_URL,
+            {
+                "title": "Payload Contract Post",
+                "cover_image_url": "",
+                "category_id": str(tenant_setup["cat_a"].id),
+                "tag_ids": [str(tenant_setup["tag_a1"].id)],
+            },
+            format="json",
+            **tenant_headers(publication.slug),
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.data["cover_image_url"] == ""
+        assert response.data["category"]["id"] == str(
+            tenant_setup["cat_a"].id
+        )
+        assert [tag["id"] for tag in response.data["tags"]] == [
+            str(tenant_setup["tag_a1"].id)
+        ]
+
     def test_owner_and_editor_full_lifecycle(
         self, api_client, tenant_setup
     ):
@@ -1192,6 +1219,65 @@ class TestPostsAPI:
         assert len(items_search) == 1
         assert items_search[0]["title"] == "Draft React Notes"
 
+
+    def test_stats_returns_status_counts_for_active_publication(
+        self, api_client, tenant_setup
+    ):
+        publication = tenant_setup["pub_a"]
+        other_publication = tenant_setup["pub_b"]
+        editor = tenant_setup["editor_a"]
+        now = timezone.now()
+
+        with tenant_context(publication.id):
+            Post.objects.create(
+                tenant=publication,
+                author=editor,
+                title="Draft Post",
+                status=Post.Status.DRAFT,
+            )
+            Post.objects.create(
+                tenant=publication,
+                author=editor,
+                title="Scheduled Post",
+                status=Post.Status.PUBLISHED,
+                published_at=now + timedelta(days=1),
+            )
+            Post.objects.create(
+                tenant=publication,
+                author=editor,
+                title="Published Post",
+                status=Post.Status.PUBLISHED,
+                published_at=now - timedelta(days=1),
+            )
+            Post.objects.create(
+                tenant=publication,
+                author=editor,
+                title="Archived Post",
+                status=Post.Status.ARCHIVED,
+            )
+
+        with tenant_context(other_publication.id):
+            Post.objects.create(
+                tenant=other_publication,
+                author=tenant_setup["owner_b"],
+                title="Other Tenant Draft",
+                status=Post.Status.DRAFT,
+            )
+
+        api_client.force_authenticate(user=editor)
+        response = api_client.get(
+            f"{POSTS_URL}stats/",
+            **tenant_headers(publication.slug),
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data == {
+            "all": 4,
+            "draft": 1,
+            "scheduled": 1,
+            "published": 1,
+            "archived": 1,
+        }
 
     def test_list_search_returns_empty_for_no_match(
         self, api_client, tenant_setup

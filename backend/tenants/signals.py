@@ -11,7 +11,10 @@ from django.db.models.signals import (
 from django.dispatch import receiver
 
 from content.models import Category, Post, PostTag, Tag
-from tenants.cache import bump_publication_cache_on_commit
+from tenants.cache import (
+    bump_publication_cache_on_commit,
+    bump_publication_slug_cache_on_commit,
+)
 from tenants.models import Publication
 
 
@@ -19,6 +22,7 @@ def _invalidate_publication_cache(
     publication_id: Any,
     *,
     using: str = "default",
+    publication_slug: str | None = None,
 ) -> None:
     """
     Schedule publication cache invalidation after transaction commit.
@@ -35,6 +39,43 @@ def _invalidate_publication_cache(
         using=using,
     )
 
+    slug = publication_slug
+    if slug is None:
+        slug = (
+            Publication.objects.using(using)
+            .filter(pk=publication_id)
+            .values_list("slug", flat=True)
+            .first()
+        )
+
+    if slug:
+        bump_publication_slug_cache_on_commit(
+            slug,
+            using=using,
+        )
+
+
+def _invalidate_publication_slug_cache(
+    publication_id: Any,
+    *,
+    using: str = "default",
+) -> None:
+    if publication_id is None:
+        return
+
+    slug = (
+        Publication.objects.using(using)
+        .filter(pk=publication_id)
+        .values_list("slug", flat=True)
+        .first()
+    )
+
+    if slug:
+        bump_publication_slug_cache_on_commit(
+            slug,
+            using=using,
+        )
+
 
 def _invalidate_publication_ids(
     publication_ids: set[Any],
@@ -48,6 +89,29 @@ def _invalidate_publication_ids(
             publication_id,
             using=using,
         )
+
+
+@receiver(
+    pre_save,
+    sender=Publication,
+    dispatch_uid="tenants.capture_previous_publication_slug",
+)
+def capture_previous_publication_slug(
+    sender,
+    instance: Publication,
+    using: str = "default",
+    **kwargs: Any,
+) -> None:
+    if instance._state.adding or not instance.pk:
+        instance._previous_publication_slug = None
+        return
+
+    instance._previous_publication_slug = (
+        Publication.objects.using(using)
+        .filter(pk=instance.pk)
+        .values_list("slug", flat=True)
+        .first()
+    )
 
 
 @receiver(
@@ -71,6 +135,21 @@ def invalidate_publication_cache(
     if instance.pk:
         _invalidate_publication_cache(
             instance.pk,
+            using=using,
+            publication_slug=instance.slug,
+        )
+
+    previous_slug = getattr(
+        instance,
+        "_previous_publication_slug",
+        None,
+    )
+    if hasattr(instance, "_previous_publication_slug"):
+        delattr(instance, "_previous_publication_slug")
+
+    if previous_slug and previous_slug != instance.slug:
+        bump_publication_slug_cache_on_commit(
+            previous_slug,
             using=using,
         )
 
@@ -128,10 +207,21 @@ def invalidate_post_cache(
     if hasattr(instance, "_previous_status"):
         delattr(instance, "_previous_status")
 
+    all_publication_ids = {
+        current_publication_id,
+        previous_publication_id,
+    } - {None}
+    published_publication_ids = publication_ids - {None}
+
     _invalidate_publication_ids(
-        publication_ids - {None},
+        published_publication_ids,
         using=using,
     )
+    for publication_id in all_publication_ids - published_publication_ids:
+        _invalidate_publication_slug_cache(
+            publication_id,
+            using=using,
+        )
 
 
 @receiver(

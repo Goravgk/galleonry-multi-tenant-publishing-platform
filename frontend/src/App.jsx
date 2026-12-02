@@ -18,9 +18,11 @@ import {
 
 import { RoleGuard } from "./components/RoleGuard";
 import { DashboardLayout } from "./components/DashboardLayout";
+import PublicLayout from "./components/PublicBlogLayout";
 
 import { Login } from "./pages/dashboard/Login";
 import { Register } from "./pages/dashboard/Register";
+
 const DashboardOverview = lazy(() =>
   import("./pages/dashboard/DashboardOverview")
 );
@@ -36,8 +38,15 @@ const Team = lazy(() =>
 const ThemeSettings = lazy(() =>
   import("./pages/dashboard/ThemeSettings")
 );
-const PublicBlogPage = lazy(() =>
-  import("./pages/PublicBlog")
+
+const PublicBlogHome = lazy(() =>
+  import("./pages/public/PublicBlogHome")
+);
+const PublicPostDetail = lazy(() =>
+  import("./pages/public/PublicPostDetail")
+);
+const Search = lazy(() =>
+  import("./pages/public/Search")
 );
 
 function RouteLoading() {
@@ -99,70 +108,69 @@ function AppRoutes() {
   return (
     <Suspense fallback={<RouteLoading />}>
       <Routes>
-      <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/" element={<Navigate to="/dashboard" replace />} />
 
-      <Route element={<PublicOnlyRoute />}>
-        <Route path="/login" element={<Login />} />
-        <Route path="/register" element={<Register />} />
-      </Route>
+        <Route element={<PublicOnlyRoute />}>
+          <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
+        </Route>
 
-      <Route element={<ProtectedRoute />}>
-        <Route
-          element={
-            <RoleGuard action="post:create" redirectTo="/dashboard" />
-          }
-        >
+        <Route element={<ProtectedRoute />}>
           <Route
-            path="/dashboard/posts/new"
+            element={
+              <RoleGuard action="post:create" redirectTo="/dashboard" />
+            }
+          >
+            <Route
+              path="/dashboard/posts/new"
+              element={<PostEditor />}
+            />
+          </Route>
+
+          <Route
+            path="/dashboard/posts/:postId/edit"
             element={<PostEditor />}
           />
-        </Route>
 
-        <Route
-          path="/dashboard/posts/:postId/edit"
-          element={<PostEditor />}
-        />
+          <Route path="/dashboard" element={<DashboardLayout />}>
+            <Route index element={<DashboardOverview />} />
 
-        <Route path="/dashboard" element={<DashboardLayout />}>
-          <Route index element={<DashboardOverview />} />
+            <Route path="posts" element={<PostsList />} />
 
-          <Route path="posts" element={<PostsList />} />
+            <Route
+              element={
+                <RoleGuard
+                  action="team:view"
+                  redirectTo="/dashboard"
+                  showLoading
+                />
+              }
+            >
+              <Route path="team" element={<Team />} />
+            </Route>
 
-          <Route
-            element={
-              <RoleGuard
-                action="team:view"
-                redirectTo="/dashboard"
-                showLoading
-              />
-            }
-          >
-            <Route path="team" element={<Team />} />
-          </Route>
-
-          <Route
-            element={
-              <RoleGuard
-                actions={["theme:update", "publication:update"]}
-                requireAll={false}
-                redirectTo="/dashboard"
-                showLoading
-              />
-            }
-          >
-            <Route path="settings" element={<ThemeSettings />} />
+            <Route
+              element={
+                <RoleGuard
+                  actions={["theme:update", "publication:update"]}
+                  requireAll={false}
+                  redirectTo="/dashboard"
+                  showLoading
+                />
+              }
+            >
+              <Route path="settings" element={<ThemeSettings />} />
+            </Route>
           </Route>
         </Route>
-      </Route>
 
-      <Route path="/blog/:slug" element={<PublicBlogPage />} />
+        <Route path="/blog/:slug" element={<PublicLayout />}>
+          <Route index element={<PublicBlogHome />} />
+          <Route path="search" element={<Search />} />
+          <Route path=":postSlug" element={<PublicPostDetail />} />
+        </Route>
 
-      <Route
-        path="/blog/:slug/:postSlug"
-        element={<PublicBlogPage />}
-      />
-
-      <Route path="*" element={<NotFoundPage />} />
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </Suspense>
   );

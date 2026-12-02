@@ -38,6 +38,13 @@ class RegisterSerializer(serializers.ModelSerializer):
         style={"input_type": "password"},
     )
 
+    password_confirm = serializers.CharField(
+        write_only=True,
+        required=True,
+        trim_whitespace=False,
+        style={"input_type": "password"},
+    )
+
     class Meta:
         model = User
         fields = [
@@ -45,8 +52,17 @@ class RegisterSerializer(serializers.ModelSerializer):
             "email",
             "full_name",
             "password",
+            "password_confirm",
         ]
         read_only_fields = ["id"]
+
+    def validate(self, attrs):
+        if attrs["password"] != attrs["password_confirm"]:
+            raise serializers.ValidationError({
+                "password_confirm": "Passwords do not match."
+            })
+
+        return attrs
 
     def validate_email(self, value):
         email = User.objects.normalize_email(value).strip().lower()
@@ -80,6 +96,8 @@ class RegisterSerializer(serializers.ModelSerializer):
         return value
 
     def create(self, validated_data):
+        validated_data.pop("password_confirm")
+
         try:
             with transaction.atomic():
                 return User.objects.create_user(**validated_data)

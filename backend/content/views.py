@@ -1,15 +1,17 @@
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.utils import timezone
 
 from rest_framework import viewsets
+from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import (
     SAFE_METHODS,
     IsAuthenticated,
 )
-from rest_framework.pagination import PageNumberPagination
+from rest_framework.response import Response
 
 from accounts.permissions import (
     HasTenantPermission,
@@ -311,6 +313,53 @@ class PostViewSet(viewsets.ModelViewSet):
             "-created_at",
             "-pk",
         )
+
+    @action(detail=False, methods=["get"], url_path="stats")
+    def stats(self, request):
+        now = timezone.now()
+        grouped_posts = (
+            self.get_queryset()
+            .order_by()
+            .values("status")
+            .annotate(
+                count=Count("id"),
+                scheduled=Count(
+                    "id",
+                    filter=Q(
+                        status=Post.Status.PUBLISHED,
+                        published_at__gt=now,
+                    ),
+                ),
+                published=Count(
+                    "id",
+                    filter=Q(
+                        status=Post.Status.PUBLISHED,
+                        published_at__isnull=False,
+                        published_at__lte=now,
+                    ),
+                ),
+            )
+        )
+
+        stats = {
+            "all": 0,
+            "draft": 0,
+            "scheduled": 0,
+            "published": 0,
+            "archived": 0,
+        }
+
+        for row in grouped_posts:
+            stats["all"] += row["count"]
+            if row["status"] == Post.Status.DRAFT:
+                stats["draft"] = row["count"]
+            elif row["status"] == Post.Status.ARCHIVED:
+                stats["archived"] = row["count"]
+
+            stats["scheduled"] += row["scheduled"]
+            stats["published"] += row["published"]
+
+        return Response(stats)
 
 
 

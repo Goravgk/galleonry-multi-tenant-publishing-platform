@@ -19,6 +19,7 @@ from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
 from content.models import Category, Post, Report, Tag
+from content.sanitizers import sanitize_post_html
 from tenants.models import Publication
 
 
@@ -218,6 +219,8 @@ class PublicPostDetailSerializer(serializers.ModelSerializer):
         read_only=True,
     )
 
+    content_html = serializers.SerializerMethodField()
+
     class Meta:
         model = Post
         fields = (
@@ -236,6 +239,9 @@ class PublicPostDetailSerializer(serializers.ModelSerializer):
             "tags",
         )
         read_only_fields = fields
+
+    def get_content_html(self, obj: Post) -> str:
+        return sanitize_post_html(obj.content_html)
 
 
 

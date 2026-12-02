@@ -257,7 +257,6 @@ export default function PostEditor() {
     queryKey: ["post", publicationSlug, postId],
     queryFn: () => getPost(postId),
     enabled: Boolean(publicationSlug && isEditMode),
-    retry: 1,
   });
 
   if (isEditMode && isLoadingPost) {
@@ -324,7 +323,7 @@ function PostEditorForm({ postId, existingPost }) {
 
   const publicationSlug = activePublication?.slug;
   const draftStorageKey = publicationSlug
-    ? `post_draft_backup_${publicationSlug}_${postId || "new"}`
+    ? `draft:${publicationSlug}:${postId || "new"}`
     : null;
   const serverDraftSnapshot = getServerDraftSnapshot(existingPost);
   const [initialDraft] = useState(() =>
@@ -398,10 +397,7 @@ function PostEditorForm({ postId, existingPost }) {
   });
   const [isMetadataOpen, setIsMetadataOpen] = useState(false);
   const [editorContentRevision, setEditorContentRevision] = useState(0);
-  const draftRevisionRef = useRef(0);
-  const saveStartedRevisionRef = useRef(0);
   const markUnsavedChanges = useCallback(() => {
-    draftRevisionRef.current += 1;
     setHasUnsavedChanges(true);
   }, []);
   const handleEditorStatsChange = useCallback(({ words }) => {
@@ -440,6 +436,16 @@ function PostEditorForm({ postId, existingPost }) {
     contentJson,
     contentHtml,
   ]);
+
+  useEffect(() => {
+    if (!statusMessage) return undefined;
+
+    const timeoutId = setTimeout(() => {
+      setStatusMessage("");
+    }, 3000);
+
+    return () => clearTimeout(timeoutId);
+  }, [statusMessage]);
 
   useEffect(() => {
     if (!hasUnsavedChanges) return undefined;
@@ -500,13 +506,6 @@ function PostEditorForm({ postId, existingPost }) {
   const canManageTags = canCreateTag;
 
   const clearBackupAfterSuccess = useCallback(() => {
-    if (
-      draftRevisionRef.current !==
-      saveStartedRevisionRef.current
-    ) {
-      return;
-    }
-
     if (!removeLocalDraft(draftStorageKey)) return;
 
     setHasUnsavedChanges(false);
@@ -546,7 +545,6 @@ function PostEditorForm({ postId, existingPost }) {
     markUnsavedChanges();
     setIsLocalDraftRestored(true);
     setFormError("");
-    setStatusMessage("Local draft loaded.");
   }, [
     applyDraftSnapshot,
     draftStorageKey,
@@ -663,22 +661,28 @@ function PostEditorForm({ postId, existingPost }) {
   };
 
   const buildPayload = () => {
-    if (!title.trim()) {
+    const normalizedTitle = title.trim();
+
+    if (!normalizedTitle) {
       throw new Error("Post title is required.");
     }
 
+    if (normalizedTitle.length > 220) {
+      throw new Error("Post title cannot exceed 220 characters.");
+    }
+
     return {
-      title: title.trim(),
+      title: normalizedTitle,
 
       slug: (slug || slugify(title)).trim(),
 
       excerpt: excerpt.trim(),
 
-      cover_image_url: coverImageUrl || null,
+      cover_image_url: coverImageUrl || "",
 
-      category: categoryId || null,
+      category_id: categoryId || null,
 
-      tags: selectedTagIds,
+      tag_ids: selectedTagIds,
 
       content_json: contentJson ?? {
         type: "doc",
@@ -689,32 +693,29 @@ function PostEditorForm({ postId, existingPost }) {
     };
   };
 
-  const invalidateAll = async (savedId) => {
-    await Promise.all([
+  const invalidatePostQueries = async (savedId) => {
+    const invalidations = [
       queryClient.invalidateQueries({
-        queryKey: ["posts", publicationSlug],
+        queryKey: ["posts"],
       }),
-
       queryClient.invalidateQueries({
-        queryKey: ["categories", publicationSlug],
+        queryKey: ["post-stats"],
       }),
+    ];
 
-      queryClient.invalidateQueries({
-        queryKey: ["tags", publicationSlug],
-      }),
+    if (savedId) {
+      invalidations.push(
+        queryClient.invalidateQueries({
+          queryKey: [
+            "post",
+            publicationSlug,
+            String(savedId),
+          ],
+        })
+      );
+    }
 
-      ...(savedId
-        ? [
-            queryClient.invalidateQueries({
-              queryKey: [
-                "post",
-                publicationSlug,
-                String(savedId),
-              ],
-            }),
-          ]
-        : []),
-    ]);
+    await Promise.all(invalidations);
   };
 
   const createCategoryMutation = useMutation({
@@ -799,7 +800,6 @@ function PostEditorForm({ postId, existingPost }) {
       }
 
       const payload = buildPayload();
-      saveStartedRevisionRef.current = draftRevisionRef.current;
 
       if (isEditMode) {
         return updatePost(postId, payload);
@@ -817,7 +817,7 @@ function PostEditorForm({ postId, existingPost }) {
       setLastSavedAt(new Date());
       clearBackupAfterSuccess();
 
-      await invalidateAll(saved?.id);
+      await invalidatePostQueries(saved?.id);
 
       if (!isEditMode && saved?.id) {
         navigate(
@@ -841,11 +841,12 @@ function PostEditorForm({ postId, existingPost }) {
       }
 
       const payload = buildPayload();
-      saveStartedRevisionRef.current = draftRevisionRef.current;
 
       const saved = isEditMode
         ? await updatePost(postId, payload)
         : await createPost(payload);
+
+      clearBackupAfterSuccess();
 
       if (!saved?.id) {
         throw new Error(
@@ -862,14 +863,9 @@ function PostEditorForm({ postId, existingPost }) {
       setLastSavedAt(new Date());
       clearBackupAfterSuccess();
 
-      await invalidateAll(published?.id);
-
-      if (!isEditMode && published?.id) {
-        navigate(
-          `/dashboard/posts/${published.id}/edit`,
-          { replace: true }
-        );
-      }
+      const invalidation = invalidatePostQueries(published?.id);
+      navigate("/dashboard/posts");
+      await invalidation;
     },
 
     onError: (error) => {
@@ -907,11 +903,12 @@ function PostEditorForm({ postId, existingPost }) {
       }
 
       const payload = buildPayload();
-      saveStartedRevisionRef.current = draftRevisionRef.current;
 
       const saved = isEditMode
         ? await updatePost(postId, payload)
         : await createPost(payload);
+
+      clearBackupAfterSuccess();
 
       if (!saved?.id) {
         throw new Error(
@@ -933,14 +930,9 @@ function PostEditorForm({ postId, existingPost }) {
 
       setShowSchedulePicker(false);
 
-      await invalidateAll(scheduled?.id);
-
-      if (!isEditMode && scheduled?.id) {
-        navigate(
-          `/dashboard/posts/${scheduled.id}/edit`,
-          { replace: true }
-        );
-      }
+      const invalidation = invalidatePostQueries(scheduled?.id);
+      navigate("/dashboard/posts");
+      await invalidation;
     },
 
     onError: (error) => {
@@ -1156,10 +1148,20 @@ function PostEditorForm({ postId, existingPost }) {
                 {statusMessage && (
                   <div
                     role="status"
-                    className="flex items-center gap-2 border-b border-emerald-100 bg-emerald-50 px-4 py-2 text-sm text-emerald-800 sm:px-6"
+                    className="flex items-center justify-between gap-3 border-b border-emerald-100 bg-emerald-50 px-4 py-2 text-sm text-emerald-800 sm:px-6"
                   >
-                    <Check size={17} className="shrink-0" />
-                    <p className="min-w-0 break-words">{statusMessage}</p>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Check size={17} className="shrink-0" />
+                      <p className="min-w-0 break-words">{statusMessage}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setStatusMessage("")}
+                      aria-label="Dismiss status message"
+                      className="shrink-0 text-emerald-800 hover:text-emerald-950"
+                    >
+                      <X size={16} aria-hidden="true" />
+                    </button>
                   </div>
                 )}
 
@@ -1178,9 +1180,10 @@ function PostEditorForm({ postId, existingPost }) {
                     <button
                       type="button"
                       onClick={() => setFormError("")}
-                      className="shrink-0 text-xs font-medium text-rose-700 hover:text-rose-900"
+                      aria-label="Dismiss error message"
+                      className="shrink-0 text-rose-700 hover:text-rose-900"
                     >
-                      Dismiss
+                      <X size={16} aria-hidden="true" />
                     </button>
                   </div>
                 )}
@@ -1211,6 +1214,14 @@ function PostEditorForm({ postId, existingPost }) {
                         Discard local changes
                       </button>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsLocalDraftRestored(false)}
+                      aria-label="Dismiss local draft notice"
+                      className="shrink-0 self-start text-amber-900 hover:text-amber-950 sm:self-center"
+                    >
+                      <X size={16} aria-hidden="true" />
+                    </button>
                   </div>
                 )}
 
@@ -1285,7 +1296,7 @@ function PostEditorForm({ postId, existingPost }) {
                   value={title}
                   onChange={handleTitleChange}
                   disabled={!canEditThisPost || isSaving}
-                  maxLength={255}
+                  maxLength={220}
                   placeholder="Article title..."
                   className="min-h-[1.25em] w-full overflow-visible border-0 bg-transparent p-0 font-serif text-3xl font-normal leading-tight tracking-tight text-stone-900 outline-none placeholder:text-stone-300 focus:placeholder:text-transparent focus:ring-0 disabled:bg-transparent sm:text-4xl"
                 />

@@ -5,7 +5,6 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
-  useQueries,
 } from "@tanstack/react-query";
 
 import {
@@ -22,6 +21,7 @@ import {
 } from "lucide-react";
 
 import {
+  getPostStats,
   listPosts,
   publishPost,
   deletePost,
@@ -119,6 +119,12 @@ export default function PostsList() {
   const [actionError, setActionError] = useState("");
   const [sortOrder, setSortOrder] = useState("-updated_at");
 
+  const { data: postStats } = useQuery({
+    queryKey: ["post-stats", publicationSlug],
+    queryFn: getPostStats,
+    enabled: Boolean(publicationSlug),
+  });
+
   useEffect(() => {
     const timeoutId = setTimeout(() => {
       setDebouncedSearch(searchInput.trim());
@@ -153,8 +159,6 @@ export default function PostsList() {
       }),
 
     enabled: Boolean(publicationSlug),
-    staleTime: 30 * 1000,
-    retry: 1,
   });
 
   const posts = Array.isArray(postsResponse)
@@ -168,39 +172,13 @@ export default function PostsList() {
     Math.ceil(totalPosts / 10)
   );
 
-  const tabCountQueries = useQueries({
-    queries: STATUS_TABS.map((tab) => ({
-      queryKey: [
-        "posts",
-        publicationSlug,
-        "tab-count",
-        tab.value,
-      ],
-
-      queryFn: () =>
-        listPosts({
-          status: tab.value || undefined,
-          page: 1,
-        }),
-
-      enabled: Boolean(publicationSlug),
-      staleTime: 30 * 1000,
-      retry: 1,
-    })),
-  });
-
-  const tabCounts = STATUS_TABS.map((tab, index) => {
-    const response = tabCountQueries[index]?.data;
-
-    return {
-      ...tab,
-      count:
-        response?.count ??
-        (Array.isArray(response)
-          ? response.length
-          : response?.results?.length ?? null),
-    };
-  });
+  const tabCounts = STATUS_TABS.map((tab) => ({
+    ...tab,
+    count:
+      postStats?.[
+        tab.value || "all"
+      ] ?? null,
+  }));
 
   const canPublish =
     typeof can === "function" &&
