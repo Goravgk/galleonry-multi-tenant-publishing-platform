@@ -1,6 +1,6 @@
 
 import { Link } from "react-router";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   FileText,
   CalendarClock,
@@ -11,7 +11,7 @@ import {
 
 import { useActivePublication } from "../../context/ActivePublicationContextValue";
 import { RoleGuard } from "../../components/RoleGuard";
-import { listPosts } from "../../api/posts";
+import { getPostStats, listPosts } from "../../api/posts";
 import { getPostStatus } from "../../utils/postStatus";
 
 const formatScheduleDate = (date) => {
@@ -49,18 +49,30 @@ export function DashboardOverview() {
     enabled: Boolean(publicationSlug),
   });
 
-  const countQueries = useQueries({
-    queries: ["published", "draft", "scheduled"].map(
-      (status) => ({
-        queryKey: ["posts", publicationSlug, "overview-count", status],
-        queryFn: () =>
-          listPosts({
-            status,
-            page_size: status === "scheduled" ? 5 : 1,
-          }),
-        enabled: Boolean(publicationSlug),
-      })
-    ),
+  const {
+    data: stats,
+    isLoading: statsLoading,
+    isError: statsError,
+    refetch: refetchStats,
+  } = useQuery({
+    queryKey: ["post-stats", publicationSlug],
+    queryFn: getPostStats,
+    enabled: Boolean(publicationSlug),
+  });
+
+  const {
+    data: scheduledData,
+    isLoading: scheduledLoading,
+    isError: scheduledError,
+    refetch: refetchScheduled,
+  } = useQuery({
+    queryKey: ["posts", publicationSlug, "overview-scheduled"],
+    queryFn: () =>
+      listPosts({
+        status: "scheduled",
+        page_size: 5,
+      }),
+    enabled: Boolean(publicationSlug),
   });
 
   const posts = data === undefined
@@ -74,30 +86,23 @@ export function DashboardOverview() {
       ? data.count
       : posts.length;
 
-  const countFor = (query) =>
-    query?.data?.count ??
-    (Array.isArray(query?.data)
-      ? query.data.length
-      : query?.data?.results?.length ?? 0);
-
-  const publishedCount = countFor(countQueries[0]);
-  const draftCount = countFor(countQueries[1]);
-  const scheduledCount = countFor(countQueries[2]);
-  const scheduledData = countQueries[2]?.data;
+  const publishedCount = stats?.published ?? 0;
+  const draftCount = stats?.draft ?? 0;
+  const scheduledCount = stats?.scheduled ?? 0;
   const scheduledPosts = Array.isArray(scheduledData)
     ? scheduledData
     : scheduledData?.results ?? [];
   const visibleScheduledPosts = scheduledPosts.slice(0, 5);
   const recentPosts = posts.slice(0, 5);
   const overviewIsLoading =
-    postsLoading || countQueries.some((query) => query.isLoading);
+    postsLoading || statsLoading || scheduledLoading;
   const overviewIsError =
-    postsError || countQueries.some((query) => query.isError);
+    postsError || statsError || scheduledError;
 
   const metrics = [
     {
       label: "Total Posts",
-      value: totalCount,
+      value: stats?.all ?? totalCount,
       color: "#52525B",
     },
     {
@@ -174,7 +179,8 @@ export function DashboardOverview() {
             onClick={() =>
               Promise.all([
                 refetch(),
-                ...countQueries.map((query) => query.refetch()),
+                refetchStats(),
+                refetchScheduled(),
               ])
             }
             className="shrink-0 font-medium underline"

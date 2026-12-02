@@ -216,7 +216,6 @@ export function ActivePublicationProvider({ children }) {
     queryFn: publicationsApi.list,
     enabled: Boolean(isAuthenticated && !isAuthLoading),
     staleTime: 60 * 1000,
-    retry: 1,
   });
   const publicationsErrorForDisplay = useMemo(
     () =>

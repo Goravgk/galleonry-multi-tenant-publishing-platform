@@ -1,6 +1,7 @@
 import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.management import call_command
 from django.db import connection, connections, transaction
 from rest_framework.test import APIClient
@@ -12,6 +13,13 @@ from tenants.context import reset_current_tenant_id, set_current_tenant_id
 from tenants.models import Publication
 
 User = get_user_model()
+
+
+@pytest.fixture(autouse=True)
+def clear_cache_between_tests():
+    cache.clear()
+    yield
+    cache.clear()
 
 
 @pytest.fixture(autouse=True)

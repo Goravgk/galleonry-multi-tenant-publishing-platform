@@ -5,7 +5,11 @@ import pytest
 from django.core.cache import cache
 from django.utils import timezone
 
-from content.models import Post, Report
+from content.models import Category, Post, Report, Tag
+from content.public_views import (
+    _extract_client_ip,
+    get_current_cache_minute,
+)
 
 from tenants.context import (
             get_current_tenant_id,
@@ -13,6 +17,8 @@ from tenants.context import (
             reset_current_tenant_id,
             set_current_tenant_id,
         )
+from tenants.cache import get_publication_slug_cache_version
+from tenants.models import Publication
 
 
 
@@ -108,6 +114,27 @@ def clear_public_cache():
 
 
 class TestPublicPublicationAPI:
+
+    def test_publication_cache_hit_skips_database(
+        self,
+        api_client,
+        tenant_setup,
+        django_assert_num_queries,
+    ):
+        slug = tenant_setup["pub_a"].slug
+        version = get_publication_slug_cache_version(slug)
+        cached_data = {"slug": slug, "name": "Cached publication"}
+        cache.set(
+            f"pub:{slug}:v{version}:publication",
+            cached_data,
+            timeout=300,
+        )
+
+        with django_assert_num_queries(0):
+            response = api_client.get(publication_url(slug))
+
+        assert response.status_code == 200
+        assert response.data == cached_data
 
     def test_publication_profile_returns_200(
         self,
@@ -224,6 +251,32 @@ class TestPublicPublicationAPI:
 
 
 class TestPublicPostListAPI:
+
+    def test_post_list_cache_hit_skips_database(
+        self,
+        api_client,
+        tenant_setup,
+        django_assert_num_queries,
+    ):
+        slug = tenant_setup["pub_a"].slug
+        version = get_publication_slug_cache_version(slug)
+        cached_data = {
+            "count": 0,
+            "next": None,
+            "previous": None,
+            "results": [],
+        }
+        cache.set(
+            f"pub:{slug}:v{version}:posts:p1:ps10:cat:tag",
+            cached_data,
+            timeout=300,
+        )
+
+        with django_assert_num_queries(0):
+            response = api_client.get(posts_url(slug))
+
+        assert response.status_code == 200
+        assert response.data == cached_data
 
     def test_public_post_list_returns_200(
         self,
@@ -726,6 +779,30 @@ class TestPublicPostDetailAPI:
             "<p>Public test content</p>"
         )
 
+    def test_post_detail_sanitizes_stored_content_html_on_read(
+        self,
+        api_client,
+        tenant_setup,
+    ):
+        data = tenant_setup
+        post = create_public_post(
+            data["pub_a"],
+            data["author_a1"],
+            title="Sanitized Detail Post",
+        )
+
+        with tenant_context(data["pub_a"].id):
+            Post.objects.filter(pk=post.pk).update(
+                content_html='<p>Safe</p><script>alert("x")</script>'
+            )
+
+        response = api_client.get(
+            post_detail_url("alpha-blog", post.slug)
+        )
+
+        assert response.status_code == 200
+        assert response.data["content_html"] == "<p>Safe</p>"
+
     def test_draft_post_detail_returns_404(
         self,
         api_client,
@@ -835,6 +912,27 @@ class TestPublicPostDetailAPI:
 
 
 class TestPublicTaxonomiesAPI:
+
+    def test_taxonomy_cache_hit_skips_database(
+        self,
+        api_client,
+        tenant_setup,
+        django_assert_num_queries,
+    ):
+        slug = tenant_setup["pub_a"].slug
+        version = get_publication_slug_cache_version(slug)
+        cached_data = {"categories": [], "tags": []}
+        cache.set(
+            f"pub:{slug}:v{version}:taxonomies:m{get_current_cache_minute()}",
+            cached_data,
+            timeout=300,
+        )
+
+        with django_assert_num_queries(0):
+            response = api_client.get(taxonomies_url(slug))
+
+        assert response.status_code == 200
+        assert response.data == cached_data
 
     def test_taxonomies_returns_200(
         self,
@@ -1305,6 +1403,178 @@ class TestPublicPostReportAPI:
 
         assert first_response.status_code == 201
         assert second_response.status_code == 201
+
+    def test_report_endpoint_applies_public_report_throttle(
+        self,
+        api_client,
+        tenant_setup,
+        settings,
+    ):
+        data = tenant_setup
+        settings.REST_FRAMEWORK = {
+            **settings.REST_FRAMEWORK,
+            "DEFAULT_THROTTLE_RATES": {
+                **settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"],
+                "public_report": "1/hour",
+            },
+            "NUM_PROXIES": 1,
+        }
+        first_post = create_public_post(
+            data["pub_a"],
+            data["author_a1"],
+            title="First Throttle Report",
+        )
+        second_post = create_public_post(
+            data["pub_a"],
+            data["author_a1"],
+            title="Second Throttle Report",
+        )
+
+        first_response = api_client.post(
+            report_url("alpha-blog", first_post.slug),
+            {"reason": Report.Reason.SPAM},
+            format="json",
+            REMOTE_ADDR="192.0.2.40",
+        )
+        second_response = api_client.post(
+            report_url("alpha-blog", second_post.slug),
+            {"reason": Report.Reason.SPAM},
+            format="json",
+            REMOTE_ADDR="192.0.2.40",
+        )
+
+        assert first_response.status_code == 201
+        assert second_response.status_code == 429
+
+    def test_report_ip_uses_address_from_trusted_proxy_chain(self, settings):
+        settings.REST_FRAMEWORK = {
+            **settings.REST_FRAMEWORK,
+            "NUM_PROXIES": 1,
+        }
+        request = type(
+            "Request",
+            (),
+            {
+                "META": {
+                    "HTTP_X_FORWARDED_FOR": (
+                        "198.51.100.99, 192.0.2.10, 192.0.2.20"
+                    ),
+                    "REMOTE_ADDR": "192.0.2.20",
+                }
+            },
+        )()
+
+        assert _extract_client_ip(request) == "192.0.2.20"
+
+
+class TestPublicReadThrottling:
+
+    def test_public_read_endpoints_are_rate_limited(
+        self,
+        api_client,
+        tenant_setup,
+        settings,
+    ):
+        settings.REST_FRAMEWORK = {
+            **settings.REST_FRAMEWORK,
+            "DEFAULT_THROTTLE_RATES": {
+                **settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"],
+                "public_read": "1/hour",
+            },
+            "NUM_PROXIES": 1,
+        }
+
+        first_response = api_client.get(
+            publication_url(tenant_setup["pub_a"].slug),
+            REMOTE_ADDR="192.0.2.77",
+        )
+        second_response = api_client.get(
+            publication_url(tenant_setup["pub_a"].slug),
+            REMOTE_ADDR="192.0.2.77",
+        )
+
+        assert first_response.status_code == 200
+        assert second_response.status_code == 429
+
+
+class TestPublicSlugCacheInvalidation:
+
+    @pytest.mark.django_db(transaction=True)
+    def test_public_model_changes_bump_slug_cache_version(
+        self, tenant_setup
+    ):
+        publication = tenant_setup["pub_a"]
+        author = tenant_setup["author_a1"]
+
+        def version():
+            return get_publication_slug_cache_version(
+                publication.slug
+            )
+
+        before = version()
+        with tenant_context(publication.id):
+            post = Post.objects.create(
+                tenant=publication,
+                author=author,
+                title="Draft cache signal post",
+                status=Post.Status.DRAFT,
+            )
+        assert version() > before
+
+        before = version()
+        with tenant_context(publication.id):
+            post.delete()
+        assert version() > before
+
+        before = version()
+        with tenant_context(publication.id):
+            category = Category.objects.create(
+                tenant=publication,
+                name="Cache signal category",
+            )
+        assert version() > before
+
+        before = version()
+        with tenant_context(publication.id):
+            category.delete()
+        assert version() > before
+
+        before = version()
+        with tenant_context(publication.id):
+            tag = Tag.objects.create(
+                tenant=publication,
+                name="Cache signal tag",
+            )
+        assert version() > before
+
+        before = version()
+        with tenant_context(publication.id):
+            tag.delete()
+        assert version() > before
+
+        before = version()
+        publication.description = "Updated publication description"
+        publication.save()
+        assert version() > before
+
+        old_slug = publication.slug
+        old_version = version()
+        publication.slug = f"{old_slug}-renamed"
+        publication.save()
+        assert get_publication_slug_cache_version(old_slug) > old_version
+
+        deleted_publication = Publication.objects.create(
+            name="Cache signal deletion",
+            slug="cache-signal-deletion",
+            owner=tenant_setup["owner_a"],
+        )
+        delete_slug = deleted_publication.slug
+        delete_version = get_publication_slug_cache_version(delete_slug)
+        deleted_publication.delete()
+        assert (
+            get_publication_slug_cache_version(delete_slug)
+            > delete_version
+        )
 
 
 class TestPublicTenantContext:

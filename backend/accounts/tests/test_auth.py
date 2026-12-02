@@ -30,6 +30,7 @@ class AuthenticationAPITests(APITestCase):
             "email": "Founder@Example.com",
             "full_name": "Test Founder",
             "password": self.PASSWORD,
+            "password_confirm": self.PASSWORD,
         }
 
     def tearDown(self):
@@ -95,6 +96,7 @@ class AuthenticationAPITests(APITestCase):
             "email": "FOUNDER@EXAMPLE.COM",
             "full_name": "Duplicate",
             "password": self.PASSWORD,
+            "password_confirm": self.PASSWORD,
         })
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
@@ -122,10 +124,20 @@ class AuthenticationAPITests(APITestCase):
                 {"email": "test@example.com", "full_name": "Test", "password": "123"},
                 "password",
             ),
+            (
+                {
+                    "email": "test@example.com",
+                    "full_name": "Test",
+                    "password": self.PASSWORD,
+                    "password_confirm": "",
+                },
+                "password_confirm",
+            ),
         ]
 
         for payload, error_field in invalid_cases:
             with self.subTest(field=error_field, payload=payload):
+                cache.clear()
                 response = self.register(payload)
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertIn(error_field, response.data)
@@ -135,6 +147,7 @@ class AuthenticationAPITests(APITestCase):
             "email": "attacker@example.com",
             "full_name": "Attacker",
             "password": self.PASSWORD,
+            "password_confirm": self.PASSWORD,
             "is_staff": True,
             "is_superuser": True,
         })
@@ -150,6 +163,7 @@ class AuthenticationAPITests(APITestCase):
             "email": "attacker2@example.com",
             "full_name": "Attacker",
             "password": self.PASSWORD,
+            "password_confirm": self.PASSWORD,
             "is_active": False,
         })
 
@@ -157,6 +171,27 @@ class AuthenticationAPITests(APITestCase):
 
         user = User.objects.get(email="attacker2@example.com")
         self.assertTrue(user.is_active)
+
+    def test_registration_rejects_mismatched_password_confirmation(self):
+        response = self.register({
+            **self.user_payload,
+            "password_confirm": "DifferentPassword123!",
+        })
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("password_confirm", response.data)
+
+    def test_registration_requires_password_confirmation(self):
+        payload = {
+            "email": "confirmed@example.com",
+            "full_name": "Confirmed User",
+            "password": self.PASSWORD,
+        }
+
+        response = self.register(payload)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("password_confirm", response.data)
 
 
     def test_login_succeeds_with_case_insensitive_email(self):

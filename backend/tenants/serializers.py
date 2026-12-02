@@ -60,6 +60,7 @@ RESERVED_SLUGS = frozenset(
 
 class PublicationSerializer(serializers.ModelSerializer):
     role = serializers.SerializerMethodField()
+    logo_url = serializers.URLField(required=False, allow_blank=True, allow_null=True)
 
     class Meta:
         model = Publication
@@ -78,6 +79,9 @@ class PublicationSerializer(serializers.ModelSerializer):
         extra_kwargs = {
             "slug": {"required": False},
         }
+
+    def validate_logo_url(self, value):
+        return value or ""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
