@@ -20,7 +20,22 @@ from content.serializers import MediaSerializer
 
 
 
-pytestmark = pytest.mark.django_db
+pytestmark = pytest.mark.django_db(transaction=False)
+
+
+@pytest.fixture(autouse=True)
+def reset_tenant_config():
+    from django.db import connection
+
+    def _clear_tenant():
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT set_config('app.current_tenant_id', '', false);")
+
+    _clear_tenant()
+    yield
+    _clear_tenant()
+
+
 
 
 @pytest.fixture

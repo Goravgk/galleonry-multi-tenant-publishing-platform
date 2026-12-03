@@ -194,6 +194,8 @@ CORS_ALLOW_HEADERS = list(default_headers) + [
 
 AUTH_USER_MODEL = "accounts.User"
 
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+
 
 if "test" in sys.argv:
     DATABASES = {
