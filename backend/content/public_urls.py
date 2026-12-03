@@ -1,5 +1,6 @@
 from django.urls import path
 
+from content.feeds import publication_rss_feed, publication_sitemap
 from content.public_views import (
     PublicPostDetailView,
     PublicPostListView,
@@ -35,5 +36,15 @@ urlpatterns = [
         "<slug:slug>/taxonomies/",
         PublicTaxonomiesView.as_view(),
         name="taxonomies",
+    ),
+    path(
+        "<slug:publication_slug>/rss/",
+        publication_rss_feed,
+        name="publication-rss",
+    ),
+    path(
+        "<slug:publication_slug>/sitemap.xml",
+        publication_sitemap,
+        name="publication-sitemap",
     ),
 ]

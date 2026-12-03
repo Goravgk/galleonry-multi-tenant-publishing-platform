@@ -8,7 +8,6 @@ import {
 } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
-  ArrowUpRight,
   Check,
   LoaderCircle,
   Search,
@@ -85,9 +84,14 @@ function resolvePublicationTheme(publication) {
   };
 }
 
-
 function normalizeCategorySlug(category) {
   return category.slug || category.name;
+}
+
+function resolveRssFeedUrl(slug) {
+  const rawApiBase = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/+$/, "");
+  const apiBase = rawApiBase.endsWith("/api") ? rawApiBase : `${rawApiBase}/api`;
+  return `${apiBase}/public/${encodeURIComponent(slug)}/rss/`;
 }
 
 export function PublicBlogLayout() {
@@ -155,6 +159,7 @@ export function PublicBlogLayout() {
 
   const name = publication?.name || "";
   const description = publication?.description || "";
+  const rssFeedUrl = slug ? resolveRssFeedUrl(slug) : "";
   const layoutStyle = {
     ...theme.cssVars,
     backgroundColor: "var(--pub-bg)",
@@ -171,6 +176,21 @@ export function PublicBlogLayout() {
   }, [name, postSlug, publication]);
 
   useEffect(() => {
+    if (!publication || !rssFeedUrl) return undefined;
+
+    const linkEl = document.createElement("link");
+    linkEl.rel = "alternate";
+    linkEl.type = "application/rss+xml";
+    linkEl.title = `${name} RSS Feed`;
+    linkEl.href = rssFeedUrl;
+    document.head.appendChild(linkEl);
+
+    return () => {
+      document.head.removeChild(linkEl);
+    };
+  }, [name, publication, rssFeedUrl]);
+
+  useEffect(() => {
     if (isSearchOpen) {
       searchInputRef.current?.focus();
     }
@@ -184,7 +204,6 @@ export function PublicBlogLayout() {
     },
     []
   );
-
   const handleShare = async () => {
     try {
       await navigator.clipboard.writeText(
@@ -333,7 +352,6 @@ export function PublicBlogLayout() {
     day: "numeric",
     year: "numeric",
   }).format(new Date());
-
   return (
     <div
       id="public-reader"
@@ -559,13 +577,6 @@ export function PublicBlogLayout() {
               © {new Date().getFullYear()} {name}
             </span>
           </div>
-          <Link
-            to={`/blog/${encodeURIComponent(slug)}`}
-            className="inline-flex items-center gap-1.5 text-xs hover:text-[#1A1A1A]"
-          >
-            Published on {name}
-            <ArrowUpRight size={13} />
-          </Link>
         </div>
       </footer>
     </div>
