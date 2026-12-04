@@ -356,8 +356,9 @@ export function PublicBlogLayout() {
     <div
       id="public-reader"
       style={layoutStyle}
-      className="flex h-dvh flex-col overflow-x-hidden overflow-y-auto"
+      className="flex min-h-dvh flex-col overflow-x-clip"
     >
+
       <div
         className="border-b"
         style={{ borderColor: "var(--pub-border)" }}

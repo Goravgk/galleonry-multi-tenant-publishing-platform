@@ -39,6 +39,12 @@ const ThemeSettings = lazy(() =>
   import("./pages/dashboard/ThemeSettings")
 );
 
+const LandingPage = lazy(() =>
+  import("./pages/public/LandingPage")
+);
+const PublicationsDirectory = lazy(() =>
+  import("./pages/public/PublicationsDirectory")
+);
 const PublicBlogHome = lazy(() =>
   import("./pages/public/PublicBlogHome")
 );
@@ -108,7 +114,8 @@ function AppRoutes() {
   return (
     <Suspense fallback={<RouteLoading />}>
       <Routes>
-        <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/" element={<LandingPage />} />
+        <Route path="/publications" element={<PublicationsDirectory />} />
 
         <Route element={<PublicOnlyRoute />}>
           <Route path="/login" element={<Login />} />

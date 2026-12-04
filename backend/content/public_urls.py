@@ -2,6 +2,7 @@ from django.urls import path
 
 from content.feeds import publication_rss_feed, publication_sitemap
 from content.public_views import (
+    FeaturedPublicationsView,
     PublicPostDetailView,
     PublicPostListView,
     PublicPostReportView,
@@ -12,6 +13,11 @@ from content.public_views import (
 app_name = "public_content"
 
 urlpatterns = [
+    path(
+        "featured/",
+        FeaturedPublicationsView.as_view(),
+        name="featured-publications",
+    ),
     path(
         "<slug:slug>/",
         PublicPublicationDetailView.as_view(),

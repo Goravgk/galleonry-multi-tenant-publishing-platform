@@ -233,22 +233,6 @@ export default function PublicPostDetail() {
         </footer>
       )}
 
-      <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-[#E5E2DC] pt-5">
-        <Link
-          to={`/blog/${slug}`}
-          className="inline-flex items-center gap-1.5 text-xs text-[#6B6860] transition hover:text-[#1A1A1A]"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to dispatches
-        </Link>
-        <a
-          href="#subscribe"
-          className="text-xs text-[#6B6860] transition hover:text-[#1A1A1A]"
-        >
-          Subscribe to {publication?.name || 'publication'}
-        </a>
-      </div>
-
       <ReportPostModal
         slug={slug}
         postSlug={postSlug}
