@@ -33,10 +33,13 @@ from django.contrib.postgres.search import (
     SearchVector,
 )
 from django.core.cache import cache
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Count, Q, QuerySet
 from django.utils import timezone
 from django.utils.decorators import method_decorator
+
+from tenants.context import _current_tenant_id
+
 
 from rest_framework import generics, status
 from rest_framework.pagination import PageNumberPagination
@@ -57,6 +60,7 @@ from content.models import (
 )
 from content.public_serializers import (
     PublicCategorySerializer,
+    PublicAuthorSerializer,
     PublicPostDetailSerializer,
     PublicPostListSerializer,
     PublicPublicationSerializer,
@@ -64,6 +68,7 @@ from content.public_serializers import (
     PublicTagSerializer,
 )
 from tenants.cache import (
+    PUBLIC_FEATURED_CACHE_KEY,
     build_publication_cache_key,
     get_publication_slug_cache_version,
 )
@@ -730,3 +735,132 @@ class PublicPostReportView(
             },
             status=status.HTTP_201_CREATED,
         )
+
+@method_decorator(transaction.non_atomic_requests, name="dispatch")
+class FeaturedPublicationsView(
+    PublicContentMixin,
+    APIView,
+):
+    """
+    GET /api/public/featured/
+
+    Returns all publications with owner information
+    and tenant-scoped published post counts.
+    """
+
+    CACHE_KEY = "public:featured_publications:v4"
+
+    def get(self, request, *args, **kwargs) -> Response:
+        force_refresh = request.query_params.get("refresh") == "1"
+
+        if not force_refresh:
+            cached_data = cache.get(self.CACHE_KEY)
+            if cached_data is not None:
+                return Response(cached_data, status=status.HTTP_200_OK)
+
+        now = timezone.now()
+        publications = (
+            Publication.objects.select_related("owner")
+            .order_by("-created_at")
+        )
+
+        results = []
+        for publication in publications:
+            owner = publication.owner
+            owner_name = ""
+            if owner:
+                get_full_name = getattr(owner, "get_full_name", None)
+                owner_name = (
+                    get_full_name().strip()
+                    if callable(get_full_name)
+                    else getattr(owner, "full_name", "")
+                ) or owner.email
+
+            theme = (
+                getattr(publication, "theme_config", None)
+                or getattr(publication, "theme", None)
+                or {}
+            )
+            if not isinstance(theme, dict):
+                theme = {}
+
+            logo = getattr(publication, "logo_url", None) or getattr(
+                publication, "logo", None
+            )
+            logo_url = (
+                logo.url
+                if logo and hasattr(logo, "url")
+                else logo or None
+            )
+
+            token = _current_tenant_id.set(publication.id)
+            try:
+                with transaction.atomic():
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            "SELECT set_config('app.current_tenant_id', %s, true);",
+                            [str(publication.id)],
+                        )
+
+                    published_posts = Post.objects.filter(
+                        tenant_id=publication.id,
+                        status=Post.Status.PUBLISHED,
+                    ).filter(
+                        Q(published_at__isnull=True) | Q(published_at__lte=now)
+                    )
+
+                    published_posts_count = published_posts.count()
+                    latest_articles = list(
+                        published_posts.select_related("author").order_by(
+                            "-published_at",
+                            "-created_at",
+                        )[:2]
+                    )
+
+                    latest_articles_data = [
+                        {
+                            "id": str(post.id),
+                            "title": post.title,
+                            "excerpt": post.excerpt,
+                            "author_name": (
+                                PublicAuthorSerializer(post.author).data[
+                                    "display_name"
+                                ]
+                                if post.author
+                                else ""
+                            ),
+                            "published_at": (
+                                post.published_at.isoformat()
+                                if post.published_at
+                                else None
+                            ),
+                        }
+                        for post in latest_articles
+                    ]
+            finally:
+                _current_tenant_id.reset(token)
+
+            results.append({
+                "id": str(publication.id),
+                "name": publication.name,
+                "slug": publication.slug,
+                "description": publication.description or "",
+                "owner_name": owner_name,
+                "logo_url": logo_url,
+                "theme_config": theme,
+                "published_posts_count": published_posts_count,
+                "latest_articles": latest_articles_data,
+                "created_at": (
+                    publication.created_at.isoformat()
+                    if publication.created_at
+                    else None
+                ),
+            })
+
+        payload = {
+            "results": results,
+            "count": len(results),
+        }
+
+        cache.set(self.CACHE_KEY, payload, timeout=PUBLIC_CACHE_TTL)
+        return Response(payload, status=status.HTTP_200_OK)

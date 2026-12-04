@@ -10,6 +10,12 @@ from django.db import transaction
 VERSION_KEY_PREFIX = "pub_cache_version:"
 DEFAULT_VERSION = 1
 VERSION_TIMEOUT = None
+PUBLIC_FEATURED_CACHE_KEY = "public:featured_publications:v4"
+
+
+def invalidate_featured_publications() -> None:
+    """Clear the cached featured publications list."""
+    cache.delete(PUBLIC_FEATURED_CACHE_KEY)
 
 
 def _normalize_tenant_id(tenant_id: uuid.UUID | str) -> str:
@@ -58,6 +64,7 @@ def bump_publication_slug_cache_version(slug: str) -> int:
     """Increment a publication's public cache version by slug."""
 
     key = _publication_slug_version_key(slug)
+    invalidate_featured_publications()
 
     try:
         return cache.incr(key)
@@ -114,6 +121,7 @@ def bump_publication_cache_version(tenant_id: uuid.UUID | str) -> int:
     """Increment publication cache version to invalidate old cache keys."""
 
     key = _version_key(tenant_id)
+    invalidate_featured_publications()
 
     try:
         return cache.incr(key)

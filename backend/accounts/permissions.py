@@ -3,6 +3,26 @@ from rest_framework.permissions import BasePermission
 from tenants.context import get_current_tenant_id
 from .models import Membership
 
+DEMO_EMAILS: frozenset[str] = frozenset(
+    {
+        "demo@example.com",
+        "editor@example.com",
+    }
+)
+
+DEMO_BLOCKED_ACTIONS: frozenset[str] = frozenset(
+    {
+        "publication.update",
+        "publication.delete",
+        "member.invite",
+        "member.update_role",
+        "member.remove",
+        "post.delete_any",
+        "post.delete_own",
+        "media.delete",
+    }
+)
+
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     Membership.Role.OWNER: frozenset(
         {
@@ -54,6 +74,12 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     ),
 }
 
+
+def is_demo_user(user) -> bool:
+    """Return True if `user` is one of the shared public portfolio demo accounts."""
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    return getattr(user, "email", "").strip().lower() in DEMO_EMAILS
 
 def role_can(role: str | None, action: str) -> bool:
     """Return True if the given role is permitted to perform `action`."""
@@ -109,11 +135,20 @@ class HasTenantPermission(BasePermission):
     resolved `get_current_tenant_id()`).
 
     - Fails closed if no action is declared on the view.
+    - Blocks destructive/lockout actions for shared public demo accounts.
     - Enforces object ownership when an action ends with `_own`.
     - Restricts Authors to modifying/deleting only `draft` objects when `status` exists.
     """
 
-    message = "You do not have permission to perform this action in this publication."
+    default_message = (
+        "You do not have permission to perform this action in this publication."
+    )
+    demo_blocked_message = (
+        "Destructive or administrative actions are disabled on public demo accounts."
+    )
+
+    def __init__(self):
+        self.message = self.default_message
 
     def _get_required_action(self, request, view) -> str | None:
         permission_map = getattr(view, "tenant_permission_map", None)
@@ -121,24 +156,30 @@ class HasTenantPermission(BasePermission):
             return permission_map.get(request.method)
         return getattr(view, "required_tenant_permission", None)
 
+    def _is_allowed(self, request, role: str | None, action: str | None) -> bool:
+        if not role or not action:
+            self.message = self.default_message
+            return False
+
+        if is_demo_user(request.user) and action in DEMO_BLOCKED_ACTIONS:
+            self.message = self.demo_blocked_message
+            return False
+
+        if not role_can(role, action):
+            self.message = self.default_message
+            return False
+
+        return True
+
     def has_permission(self, request, view) -> bool:
         role = _get_cached_request_role(request)
-        if not role:
-            return False
-
         required_action = self._get_required_action(request, view)
-        if not required_action:
-            return False
-
-        return role_can(role, required_action)
+        return self._is_allowed(request, role, required_action)
 
     def has_object_permission(self, request, view, obj) -> bool:
         role = _get_cached_request_role(request)
-        if not role:
-            return False
-
         required_action = self._get_required_action(request, view)
-        if not required_action or not role_can(role, required_action):
+        if not self._is_allowed(request, role, required_action):
             return False
 
         if required_action.endswith("_own"):

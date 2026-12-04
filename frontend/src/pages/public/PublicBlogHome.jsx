@@ -116,7 +116,6 @@ export default function PublicBlogHome() {
   const {
     data: postsData,
     isLoading,
-    isFetching,
     isError,
   } = useQuery({
     queryKey: [
@@ -133,7 +132,6 @@ export default function PublicBlogHome() {
         page_size: 12,
       }),
     enabled: Boolean(slug),
-    placeholderData: (previous) => previous,
   });
 
   const posts = postsData?.results || [];
@@ -216,13 +214,9 @@ export default function PublicBlogHome() {
 
   const leadCategory = getCategoryName(lead);
 
-  return (
-    <div
-      className={`px-5 py-8 transition-opacity sm:py-10 ${
-        isFetching ? "opacity-70" : "opacity-100"
-      }`}
-      aria-busy={isFetching}
-    >
+   return (
+    <div className="px-5 py-8 sm:py-10">
+
       <div
         className={`grid gap-10 lg:gap-12 ${
           hasSidebar

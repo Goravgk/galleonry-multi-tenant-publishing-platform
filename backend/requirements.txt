@@ -4,8 +4,9 @@ dj-database-url==3.1.2
 Django==5.2.19
 django-cors-headers==4.9.0
 djangorestframework==3.18.3
-djangorestframework_simplejwt==5.5.1
+djangorestframework-simplejwt==5.5.1
 freezegun==1.5.5
+gunicorn==23.0.0
 iniconfig==2.3.1
 nh3==0.3.8
 packaging==26.3
@@ -15,9 +16,9 @@ psycopg-binary==3.3.9
 Pygments==2.21.0
 PyJWT==2.15.1
 pytest==9.2.0
+pytest-django==4.14.0
 python-dateutil==4.0.0
 python-dotenv==1.2.4
 sqlparse==0.6.1
 tzdata==2026.6
-pytest==9.2.0
-pytest-django==4.14.0
+whitenoise==6.8.2

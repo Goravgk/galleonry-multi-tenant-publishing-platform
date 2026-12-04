@@ -1,10 +1,7 @@
-
 import uuid
-
 import pytest
 
 from django.db import connection, transaction, DatabaseError
-
 
 @pytest.mark.django_db(transaction=True)
 class TestPostgresForceRLS:
@@ -27,10 +24,6 @@ class TestPostgresForceRLS:
         "content_media",
         "content_report",
     ]
-
-    # ------------------------------------------------------------------
-    # 1. Runtime database role verification
-    # ------------------------------------------------------------------
 
     def test_runtime_connection_is_restricted_app_user(self):
         """
@@ -56,10 +49,6 @@ class TestPostgresForceRLS:
         assert current_user == "app_user"
         assert is_superuser is False
         assert bypass_rls is False
-
-    # ------------------------------------------------------------------
-    # 2. Verify ENABLE ROW LEVEL SECURITY and FORCE ROW LEVEL SECURITY
-    # ------------------------------------------------------------------
 
     @pytest.mark.parametrize("table_name", TENANT_TABLES)
     def test_rls_enabled_and_forced(self, table_name):
@@ -97,10 +86,6 @@ class TestPostgresForceRLS:
             f"FORCE ROW LEVEL SECURITY missing on {table_name}"
         )
 
-    # ------------------------------------------------------------------
-    # 3. Raw SQL cannot read another tenant's rows
-    # ------------------------------------------------------------------
-
     def test_raw_sql_cannot_read_other_tenant_rows(self, tenant_setup):
         """
         Bypass Django's TenantAwareManager.
@@ -131,10 +116,6 @@ class TestPostgresForceRLS:
         assert rows == ["alpha-tech"]
         assert "beta-finance" not in rows
 
-    # ------------------------------------------------------------------
-    # 4. Missing tenant context must fail closed
-    # ------------------------------------------------------------------
-
     def test_raw_sql_without_tenant_context_returns_zero_rows(
         self,
         tenant_setup,
@@ -163,9 +144,6 @@ class TestPostgresForceRLS:
 
         assert count == 0
 
-    # ------------------------------------------------------------------
-    # 5. Raw SQL cannot insert another tenant's row
-    # ------------------------------------------------------------------
 
     def test_raw_sql_cannot_insert_other_tenant_row(self, tenant_setup):
         """
@@ -223,9 +201,6 @@ class TestPostgresForceRLS:
             f"got: {exc_info.value}"
         )
 
-    # ------------------------------------------------------------------
-    # 6. Raw SQL cannot update another tenant's row
-    # ------------------------------------------------------------------
 
     def test_raw_sql_cannot_update_other_tenant_row(self, tenant_setup):
         """
@@ -260,9 +235,6 @@ class TestPostgresForceRLS:
 
         assert affected_rows == 0
 
-    # ------------------------------------------------------------------
-    # 7. Raw SQL cannot delete another tenant's row
-    # ------------------------------------------------------------------
 
     def test_raw_sql_cannot_delete_other_tenant_row(self, tenant_setup):
         """
@@ -275,7 +247,6 @@ class TestPostgresForceRLS:
         pub_b = tenant_setup["pub_b"]
         cat_b = tenant_setup["cat_b"]
 
-        # Attempt deletion as Tenant A.
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute("""
@@ -295,7 +266,6 @@ class TestPostgresForceRLS:
 
         assert affected_rows == 0
 
-        # Verify the record still exists under Tenant B.
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute("""
@@ -317,9 +287,6 @@ class TestPostgresForceRLS:
         assert row is not None
         assert row[0] == "Beta Finance"
 
-    # ------------------------------------------------------------------
-    # 8. Transaction-local set_config resets automatically on commit
-    # ------------------------------------------------------------------
 
     def test_set_config_is_transaction_local(self, tenant_setup):
         """
@@ -329,7 +296,6 @@ class TestPostgresForceRLS:
 
         pub_a = tenant_setup["pub_a"]
 
-        # Transaction 1: Tenant A context.
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute("""
@@ -347,7 +313,6 @@ class TestPostgresForceRLS:
 
                 assert cursor.fetchone()[0] == 1
 
-        # Transaction 2: No tenant context.
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute("""
@@ -357,9 +322,6 @@ class TestPostgresForceRLS:
 
                 assert cursor.fetchone()[0] == 0
 
-    # ------------------------------------------------------------------
-    # 9. Verify tenant context resets on the same connection
-    # ------------------------------------------------------------------
 
     def test_transaction_local_context_same_connection(self, tenant_setup):
         """
@@ -373,7 +335,6 @@ class TestPostgresForceRLS:
 
         with connection.temporary_connection():
 
-            # Transaction 1: Tenant A context.
             with transaction.atomic():
                 with connection.cursor() as cursor:
                     cursor.execute("SELECT pg_backend_pid()")
@@ -394,7 +355,6 @@ class TestPostgresForceRLS:
 
                     assert cursor.fetchone()[0] == 1
 
-            # Transaction 2: Context must be cleared.
             with transaction.atomic():
                 with connection.cursor() as cursor:
                     cursor.execute("SELECT pg_backend_pid()")
@@ -410,9 +370,6 @@ class TestPostgresForceRLS:
         assert pid_one == pid_two
         assert count == 0
 
-    # ------------------------------------------------------------------
-    # 10. Tenant B cannot read Tenant A's rows either
-    # ------------------------------------------------------------------
 
     def test_raw_sql_tenant_b_only_sees_its_own_rows(self, tenant_setup):
         """

@@ -250,6 +250,56 @@ class TestPublicPublicationAPI:
         assert second_response.data == first_response.data
 
 
+class TestFeaturedPublicationsAPI:
+
+    def test_featured_publications_include_counts_and_latest_articles(
+        self,
+        api_client,
+        tenant_setup,
+    ):
+        data = tenant_setup
+        now = timezone.now()
+        create_public_post(
+            data["pub_a"],
+            data["author_a1"],
+            title="Older article",
+            published_at=now - timedelta(days=3),
+        )
+        create_public_post(
+            data["pub_a"],
+            data["author_a2"],
+            title="Second newest article",
+            published_at=now - timedelta(days=2),
+        )
+        create_public_post(
+            data["pub_a"],
+            data["author_a1"],
+            title="Newest article",
+            published_at=now - timedelta(days=1),
+        )
+
+        response = api_client.get(f"{BASE_URL}/featured/")
+
+        assert response.status_code == 200
+        assert response.data["count"] == 2
+        publications = {
+            publication["id"]: publication
+            for publication in response.data["results"]
+        }
+
+        featured = publications[str(data["pub_a"].id)]
+        assert featured["published_posts_count"] == 3
+        assert [
+            article["title"]
+            for article in featured["latest_articles"]
+        ] == ["Newest article", "Second newest article"]
+        assert featured["latest_articles"][0]["author_name"] == "Author A1"
+
+        empty_publication = publications[str(data["pub_b"].id)]
+        assert empty_publication["published_posts_count"] == 0
+        assert empty_publication["latest_articles"] == []
+
+
 class TestPublicPostListAPI:
 
     def test_post_list_cache_hit_skips_database(

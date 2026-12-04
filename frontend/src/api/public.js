@@ -1,7 +1,5 @@
-
 import { publicApi } from "./client";
 import { getListResults } from "./response";
-
 
 const requireValue = (value, label) => {
   if (typeof value !== "string" || !value.trim()) {
@@ -16,17 +14,37 @@ const pubBase = (slug) =>
     requireValue(slug, "Publication slug")
   )}`;
 
-
 const optionalString = (value) =>
   typeof value === "string" ? value.trim() : "";
 
+export async function getFeaturedPublications() {
+  const { data } = await publicApi.get("/featured/");
+
+  if (Array.isArray(data)) {
+    return {
+      results: data,
+      count: data.length,
+    };
+  }
+
+  const results = Array.isArray(data?.results)
+    ? data.results
+    : getListResults(data, "publications");
+
+  return {
+    results,
+    count:
+      typeof data?.count === "number"
+        ? data.count
+        : results.length,
+  };
+}
 
 export async function getPublicPublication(slug) {
   const { data } = await publicApi.get(`${pubBase(slug)}/`);
 
   return data;
 }
-
 
 export async function getPublicTaxonomies(slug) {
   const { data } = await publicApi.get(
@@ -44,20 +62,17 @@ export async function getPublicTaxonomies(slug) {
   };
 }
 
-
 export async function listPublicCategories(slug) {
   const data = await getPublicTaxonomies(slug);
 
   return data.categories;
 }
 
-
 export async function listPublicTags(slug) {
   const data = await getPublicTaxonomies(slug);
 
   return data.tags;
 }
-
 
 export async function listPublicPosts(slug, params = {}) {
   const queryParams = {};
@@ -129,7 +144,6 @@ export async function listPublicPosts(slug, params = {}) {
   };
 }
 
-
 export async function getPublicPost(slug, postSlug) {
   const safePostSlug = encodeURIComponent(
     requireValue(postSlug, "Post slug")
@@ -141,7 +155,6 @@ export async function getPublicPost(slug, postSlug) {
 
   return data;
 }
-
 
 export async function reportPublicPost(
   slug,
@@ -168,8 +181,8 @@ export async function reportPublicPost(
   return data;
 }
 
-
 export const publicContentApi = {
+  getFeaturedPublications,
   getPublicPublication,
   getPublicTaxonomies,
   listPublicPosts,
@@ -177,8 +190,8 @@ export const publicContentApi = {
   reportPublicPost,
 };
 
-
 export const publicBlogApi = {
+  getFeaturedPublications,
   getPublicPublication,
   getPublicTaxonomies,
   listPublicPosts,

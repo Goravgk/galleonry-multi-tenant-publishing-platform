@@ -1,15 +1,14 @@
 from django.db import transaction
 from django.db.models import OuterRef, Subquery
 from django.shortcuts import get_object_or_404
-from rest_framework import generics, permissions
+from rest_framework import generics, permissions, status
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
-from rest_framework import status
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from accounts.models import Membership, User
-from accounts.permissions import role_can
+from accounts.permissions import DEMO_BLOCKED_ACTIONS, is_demo_user, role_can
 
 from .models import Publication
 from .serializers import (
@@ -17,6 +16,10 @@ from .serializers import (
     MembershipReadSerializer,
     MembershipRoleUpdateSerializer,
     PublicationSerializer,
+)
+
+DEMO_ADMIN_BLOCKED_MSG = (
+    "Administrative and destructive actions are disabled on public demo accounts."
 )
 
 
@@ -57,6 +60,11 @@ class PublicationListCreateView(generics.ListCreateAPIView):
 
     @transaction.atomic
     def perform_create(self, serializer):
+        if is_demo_user(self.request.user):
+            raise PermissionDenied(
+                "Creating new publications is disabled on public demo accounts."
+            )
+
         publication = serializer.save(owner=self.request.user)
         Membership.objects.create(
             user=self.request.user,
@@ -94,6 +102,9 @@ class PublicationDetailView(generics.RetrieveUpdateDestroyAPIView):
             "DELETE": "publication.delete",
         }.get(self.request.method, "publication.view")
 
+        if is_demo_user(self.request.user) and action in DEMO_BLOCKED_ACTIONS:
+            raise PermissionDenied(DEMO_ADMIN_BLOCKED_MSG)
+
         if not role_can(publication.my_role, action):
             raise PermissionDenied(
                 "You do not have permission to perform this action."
@@ -112,6 +123,9 @@ def _publication_for_member_action(user, slug, action):
         _publications_for_user(user),
         slug=slug,
     )
+
+    if is_demo_user(user) and action in DEMO_BLOCKED_ACTIONS:
+        raise PermissionDenied(DEMO_ADMIN_BLOCKED_MSG)
 
     if not role_can(publication.my_role, action):
         raise PermissionDenied(
