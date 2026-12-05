@@ -6,6 +6,7 @@ import {
   Route,
   Routes,
 } from "react-router";
+import { Analytics } from "@vercel/analytics/react";
 
 import { AuthProvider } from "./context/AuthContext";
 import { useAuth } from "./context/AuthContextValue";
@@ -191,6 +192,7 @@ export function App() {
           <AppRoutes />
         </ActivePublicationProvider>
       </AuthProvider>
+      <Analytics />
     </BrowserRouter>
   );
 }
