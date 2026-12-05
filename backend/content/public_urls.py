@@ -9,6 +9,8 @@ from content.public_views import (
     PublicPublicationDetailView,
     PublicTaxonomiesView,
 )
+from content.sitemap_views import public_sitemap
+
 
 app_name = "public_content"
 
@@ -52,5 +54,10 @@ urlpatterns = [
         "<slug:publication_slug>/sitemap.xml",
         publication_sitemap,
         name="publication-sitemap",
+    ),
+    path(
+        "sitemap/",
+        public_sitemap,
+        name="public-sitemap",
     ),
 ]
