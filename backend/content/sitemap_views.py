@@ -1,4 +1,3 @@
-
 import logging
 
 from django.db import connections, transaction
@@ -8,8 +7,8 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
-from tenants.models import Publication
 from content.models import Post
+from tenants.models import Publication
 
 
 logger = logging.getLogger(__name__)
@@ -26,25 +25,21 @@ def public_sitemap(request):
     - No tenant ID is accepted from the client.
     - Each publication's posts are queried inside an atomic transaction.
     - Transaction-local PostgreSQL RLS context is set before querying posts.
-    - Uses the default runtime database connection (app_user).
+    - Uses Post.unscoped with explicit tenant_id filtering + Postgres RLS.
     """
-
     now = timezone.now()
     results = []
 
     publications = list(
         Publication.objects.using("default")
-        .only("id", "slug")
         .values("id", "slug")
     )
 
     for publication in publications:
-
         publication_id = publication["id"]
         publication_slug = publication["slug"]
 
         with transaction.atomic(using="default"):
-
             with connections["default"].cursor() as cursor:
                 cursor.execute(
                     """
@@ -57,11 +52,11 @@ def public_sitemap(request):
                     [str(publication_id)],
                 )
 
-            posts = (
-                Post.objects.using("default")
+            posts = list(
+                Post.unscoped.using("default")
                 .filter(
-                    publication_id=publication_id,
-                    status="published",
+                    tenant_id=publication_id,
+                    status=Post.Status.PUBLISHED,
                     published_at__lte=now,
                 )
                 .values(
@@ -69,7 +64,6 @@ def public_sitemap(request):
                     "published_at",
                     "updated_at",
                 )
-                .iterator(chunk_size=500)
             )
 
             for post in posts:

@@ -21,6 +21,11 @@ urlpatterns = [
         name="featured-publications",
     ),
     path(
+        "sitemap/",
+        public_sitemap,
+        name="public-sitemap",
+    ),
+    path(
         "<slug:slug>/",
         PublicPublicationDetailView.as_view(),
         name="publication-detail",
@@ -54,10 +59,5 @@ urlpatterns = [
         "<slug:publication_slug>/sitemap.xml",
         publication_sitemap,
         name="publication-sitemap",
-    ),
-    path(
-        "sitemap/",
-        public_sitemap,
-        name="public-sitemap",
     ),
 ]
